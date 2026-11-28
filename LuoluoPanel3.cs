@@ -23,7 +23,7 @@ public class LuoluoPanel : Form
 
     Rectangle rToggle = new Rectangle(18, 98, 100, 38);
 Rectangle rToggle2 = new Rectangle(126, 98, 100, 38);
-    Rectangle rAlarm = new Rectangle(18, 144, 100, 38);
+Rectangle rAlarm = new Rectangle(18, 144, 208, 38);
     Rectangle rCall = new Rectangle(126, 144, 100, 38);
     Rectangle rPin = new Rectangle(244, 12, 24, 22);
     Rectangle rMin = new Rectangle(272, 12, 24, 22);
@@ -505,8 +505,8 @@ Rectangle rToggle2 = new Rectangle(126, 98, 100, 38);
 
         using (SolidBrush hint = new SolidBrush(Color.FromArgb(170, 176, 152, 158)))
         {
-            g.DrawString("左：暂停 / 上右：叫她 / 下左：闹钟", fHint, hint, 18f, 192f);
-            g.DrawString("关掉这个窗口 = 全部停止", fHint, hint, 18f, 212f);
+            g.DrawString("点「叫她」，她立刻开口", fHint, hint, 18f, 196f);
+            g.DrawString("关掉窗口 = 全部停止", fHint, hint, 18f, 216f);
         }
 
         DrawPin(g, rPin, pinned);
