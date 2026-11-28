@@ -60,13 +60,11 @@ Deepseek Harness写的喵
 
 ```json
 {
-  "mateEngineData": "",
-  "yejinPrompt": ""
+  "mateEngineData": ""
 }
 ```
 
-- `mateEngineData`：留空就用默认位置；放在别处才需要填
-- `yejinPrompt`：第二个人格（可选，不用就留空）
+- `mateEngineData`：留空就用 MateEngine 的默认位置；装到别处才需要填
 4. 双击 `launch-panel.vbs` 开面板；或直接跑：
 
 ```powershell
