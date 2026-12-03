@@ -9,19 +9,19 @@ Deepseek Harness写的喵
 
 纯 PowerShell + C#（WPF/WinForms 在运行时编译），不需要装 Python、不需要打包成 exe。
 
-> ⚠️ 这个仓库只放**脚本本体**。人设、记忆、日志、API key 一律不包含，需要自己准备（见下文）。
+> 这个仓库只放**脚本本体**。人设、记忆、日志、API key 我不给喵，要自己准备（见下文）。
 
 ---
 
-## 长这样
+## 长这样喵
 
 面板（启动 / 叫她 / 闹钟）：
 
-![面板](docs/panel.png)
+[面板](docs/panel.png)
 
 聊天窗（她会主动开口，也能接着聊）：
 
-![聊天](docs/chat.jpg)
+[聊天](docs/chat.jpg)
 
 ---
 
@@ -103,7 +103,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\luoluo-proactive.ps1
 | `data\myphrases.txt` | 你想让她学的口头禅           | 不会            |
 | `data\memes.txt`     | 梗库，22% 概率用一个        | 不会            |
 
-**记不住某件事** → 写进 `facts.txt`，最稳。
+**记不住某件事** → 写进 `facts.txt`。
 
 ---
 
