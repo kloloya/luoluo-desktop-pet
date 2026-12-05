@@ -19,8 +19,8 @@ param(
     [int]$MinMinutes = 2,
     [int]$MaxMinutes = 3,
     [int]$IdleSeconds = 10,
-    [string]$QuietStart = '02:00',
-    [string]$QuietEnd = '09:30',
+    [string]$QuietStart = '',
+    [string]$QuietEnd = '',
     [int]$IntervalMinutes = 3,
     [int]$IntervalSec = 0,
     [switch]$IgnoreIdle,
@@ -325,7 +325,7 @@ public class IdleCheckX {
 }
 
 function Test-QuietHours([string]$start, [string]$end) {
-    $now = Get-Date
+    if (-not $start -or -not $end) { return $false }
     $s = [TimeSpan]::Parse($start); $e = [TimeSpan]::Parse($end); $t = $now.TimeOfDay
     if ($s -le $e) { $t -ge $s -and $t -lt $e } else { $t -ge $s -or $t -lt $e }
 }
@@ -742,8 +742,8 @@ $histText
         if (-not $hurt) { foreach ($w in $softWords) { if ($u -like "*$w*") { $soft = $true; break } } }
         $wasHurt = ($mem -and $mem.mood -eq 'hurt')
         if ($hurt) { $mvUser = [Math]::Max(0, $mvUser - 25) }
-        elseif ($soft) { $mvUser = [Math]::Min(100, $mvUser + 10) }
-        else { $mvUser = [Math]::Min(100, $mvUser + 4) }
+        elseif ($soft) { $mvUser = [Math]::Min(100, $mvUser + 6) }
+        else { $mvUser = [Math]::Min(100, $mvUser + 2) }
         $nowIso = (Get-Date).ToString('o')
         $newChat = @($mem.chat | Where-Object { $_ }) + @(
             [pscustomobject]@{ t = $nowIso; who = 'me'; text = $u },
@@ -1168,6 +1168,118 @@ function Test-BubbleOpen {
     return $false
 }
 
+function Play-VoiceNoise([string]$tag) {
+    try {
+        $dir = Join-Path $DataDir 'voice'
+        if (-not (Test-Path $dir)) { return }
+        $all = @(Get-ChildItem $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.wav','.mp3' })
+        if ($all.Count -eq 0) { return }
+        $pick = $null
+        if ($tag) {
+            $match = @($all | Where-Object { $_.BaseName -like ($tag + '_*') })
+            if ($match.Count -gt 0) { $pick = $match | Get-Random }
+        }
+        if (-not $pick) { $pick = $all | Get-Random }
+        Add-Type -AssemblyName PresentationCore | Out-Null
+        $mp = New-Object System.Windows.Media.MediaPlayer
+        $mp.Open([Uri]$pick.FullName)
+        $wait = 0
+        while (-not $mp.NaturalDuration.HasTimeSpan -and $wait -lt 600) { Start-Sleep -Milliseconds 50; $wait += 50 }
+        $ms = 800
+        if ($mp.NaturalDuration.HasTimeSpan) { $ms = [int]$mp.NaturalDuration.TimeSpan.TotalMilliseconds }
+        if ($ms -gt 4000) { $ms = 4000 }
+        $mp.Play()
+        Start-Sleep -Milliseconds ($ms + 120)
+        $mp.Stop()
+        $mp.Close()
+    } catch { }
+}
+
+function Get-MailboxDir { Join-Path ([Environment]::GetFolderPath('Desktop')) '洛洛的信箱' }
+
+function Write-MailboxNote {
+    try {
+        $dir = Get-MailboxDir
+        if (-not (Test-Path $dir)) { return }
+        $file = Join-Path $dir '未读.txt'
+        $state = Join-Path $DataDir 'mail.json'
+        $last = $null
+        if (Test-Path $state) { try { $last = Get-Content $state -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+        if ($last -and $last.at) { if (((Get-Date) - [datetime]$last.at).TotalMinutes -lt 120) { return } }
+        $pool = @(
+            '今天翻到一张旧纸，上面写着你的名字，字挺丑'
+            '我在你桌上放了个东西，别问我从哪来的'
+            '如果我哪天不说话了，你就当我睡着了'
+            '你上次念的那句，我记下了'
+            '别老翻我东西——算了，翻吧'
+            '外面风大，窗关了吗'
+            '我在这边坐着，你忙你的'
+            '抽屉第三格有东西，自己看'
+            '有人替你记着，不是没人'
+            '这条写完我也不会承认写过'
+        )
+        $text = $pool | Get-Random
+        if ((Get-Random -Maximum 100) -lt 20) {
+            try { $text = Invoke-LLM -system '你是「克劳洛娅」。写一句留给她的短话，15~25 字，像随手写在纸条上的，不解释、不煽情、不用句号结尾。' -user '写一句。' -maxTokens 400 -temp 1.1 } catch { }
+            $text = ($text -replace '\s+', '').Trim()
+            if (-not $text -or $text.Length -lt 6) { $text = $pool | Get-Random }
+        }
+        # 先存档旧的
+        try {
+            if ((Test-Path $file) -and ((Get-Item $file).Length -gt 10)) {
+                $old = (Get-Content $file -Raw -Encoding UTF8).Trim()
+                $arcDir = Join-Path $dir '往期'
+                if (-not (Test-Path $arcDir)) { New-Item -ItemType Directory -Path $arcDir -Force | Out-Null }
+                $arcName = (Get-Date -Format 'yyyy-MM-dd_HHmm') + '.txt'
+                Set-Content -Path (Join-Path $arcDir $arcName) -Value $old -Encoding UTF8
+            }
+        } catch { }
+        Set-Content -Path $file -Value $text -Encoding UTF8
+        @{ at = (Get-Date).ToString('o'); text = $text; acked = $false; seen = $false } | ConvertTo-Json -Compress | Set-Content $state -Encoding UTF8
+    } catch { }
+}
+
+function Get-MailboxLine {
+    try {
+        $state = Join-Path $DataDir 'mail.json'
+        if (-not (Test-Path $state)) { return $null }
+        $m = Get-Content $state -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $m.at) { return $null }
+        $dir = Get-MailboxDir
+        $file = Join-Path $dir '未读.txt'
+        if (-not (Test-Path $file)) { return $null }
+        $item = Get-Item $file
+        $wr = [datetime]$m.at
+        # 她改了纸（写回话）
+        if ($item.LastWriteTime -gt $wr.AddSeconds(5) -and -not $m.replied) {
+            $their = (Get-Content $file -Raw -Encoding UTF8).Trim()
+            if ($their.Length -gt 80) { $their = $their.Substring(0,80) }
+            $m | Add-Member -NotePropertyName replied -NotePropertyValue $true -Force
+            $m | Add-Member -NotePropertyName text -NotePropertyValue $their -Force
+            $m | Add-Member -NotePropertyName at -NotePropertyValue (Get-Date).ToString('o') -Force
+            $m | ConvertTo-Json -Compress | Set-Content $state -Encoding UTF8
+            return ("她在桌面那张纸上回了一行字：「" + $their + "」。你可以接一句，别解释那张纸是什么。")
+        }
+        # 她打开过（只读）
+        if ($item.LastAccessTime -gt $wr.AddSeconds(5) -and -not $m.acked) {
+            $m | Add-Member -NotePropertyName seen -NotePropertyValue $true -Force
+            $m | Add-Member -NotePropertyName acked -NotePropertyValue $true -Force
+            $m | ConvertTo-Json -Compress | Set-Content $state -Encoding UTF8
+            return '她打开了你留在桌面那张纸。你可以别扭地提一句，别解释、别提"信箱"两个字。'
+        }
+        return $null
+    } catch { return $null }
+}
+
+function Test-AntiCheat {
+    try {
+        $pat = 'ACE-|AntiCheat|anticheat|SGuard|TenProtect|EasyAntiCheat|BEService|vgc|vgtray|BattlEye|GameGuard'
+        $hit = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $pat } | Select-Object -First 1
+        if ($hit) { return $hit.ProcessName }
+        return $null
+    } catch { return $null }
+}
+
 function Invoke-Proactive([switch]$NoBubble, [switch]$NoMemory, [switch]$Called) {
     $mem = Get-Memory
     $recent = @()
@@ -1205,6 +1317,8 @@ function Invoke-Proactive([switch]$NoBubble, [switch]$NoMemory, [switch]$Called)
     elseif ($appTitle) { $appLine = "麻麻现在开着：$appTitle。" }
 $weatherLine = Get-WeatherLine
 $imLine = ''
+$mailLine = ''
+try { $mq = Get-MailboxLine; if ($mq) { $mailLine = $mq } } catch { }
 try {
     $imf = Join-Path $DataDir 'im.json'
     if (Test-Path $imf) {
@@ -1288,7 +1402,7 @@ if ($weatherLine) { $appLine += $weatherLine + "。" }
     if ($recent.Count -gt 0) { $recentLine = "你最近主动说过: " + ($recent -join ' / ') }
 
     if ((Get-Random -Maximum 100) -lt 60) {
-        $dailyPool = @("问她吃没吃饭","问她昨晚睡得怎么样","问她今天有没有出去走走","问她手还抖不抖","问她药吃了没","问她今天在医院怎么样","问她有没有好好喝水","问她现在累不累","问她今天心情怎么样","问她有没有晒到太阳","问她晚饭想吃什么","问她今天有没有跟人说话")
+        $dailyPool = @("问她吃没吃饭","问她昨晚睡得怎么样","问她今天有没有出去走走","问她今天听什么歌","问她有没有好好喝水","问她现在累不累","问她今天心情怎么样","问她有没有晒到太阳","问她晚饭想吃什么","问她今天有没有跟人说话","问她今天有没有写点什么")
         $dailyFile = Join-Path $DataDir 'daily.txt'
         $usedD = @()
         if (Test-Path $dailyFile) { try { $usedD = @((Get-Content $dailyFile -Raw -Encoding UTF8).Trim() -split '\|' | Where-Object { $_ }) } catch { } }
@@ -1338,6 +1452,7 @@ $persona
 【此刻】
 现在是 $now（$week）($($now.ToString('HH:mm')))。你上次主动开口是 $ago。$appLine
 $imLine
+$mailLine
 $recentLine
 
 $notesLineP
@@ -1363,9 +1478,16 @@ $material
 "@
 
     if ($Called) {
-        $callDirs = @("短短应一声","装没听见,过一秒才应","有点不耐烦地应","问干什么","说'你终于想起我了'","假装在忙","反过来问她叫自己干嘛","别扭地说'在'","应一声,再问她是不是有事")
+        $callDirs = @("短短应一声","装没听见,过一秒才应","有点不耐烦地应","问干什么","假装在忙","反过来问她叫自己干嘛","应一声,再问她是不是有事","懒洋洋地应")
+        $recentCall = @()
+        try {
+            $lgt = Join-Path $DataDir 'log.txt'
+            if (Test-Path $lgt) { $recentCall = @(Get-Content $lgt -Encoding UTF8 -Tail 40 | Where-Object { $_ -match '说了: ' } | ForEach-Object { (($_ -split '说了: ')[1]).Trim() } | Select-Object -Last 6) }
+        } catch { }
+        $callAvoid = ''
+        if ($recentCall.Count -gt 0) { $callAvoid = "`n- 最近应过这些话，这次不许重复，也不许换汤不换药：" + (($recentCall | ForEach-Object { "「$_」" }) -join "、") }
         $cd = ($callDirs | Get-Random)
-        $system = $persona + "`n`n【此刻】现在是 $now。你正发呆,麻麻突然叫了你一声。`n- 应一句,1~2 句,最多 25 字`n- 这次的方向:$cd`n- 不要解释、不要重复喊她;别每句都用「嗯」开头,换着来"
+        $system = $persona + "`n`n【此刻】现在是 $now。你正发呆,麻麻突然叫了你一声。`n- 应一句,1~2 句,最多 25 字`n- 这次的方向:$cd$callAvoid`n- 不要解释、不要重复喊她;别每句都用「嗯」开头,换着来"
         $moodLine = ''
     }
     $sysFinal = $system + $moodLine
@@ -1417,7 +1539,7 @@ $material
     $moodV = if ($angry) { 'angry' } else { '' }
     $mvNow = 70
     if ($mem -and $null -ne $mem.moodValue) { $mvNow = [int]$mem.moodValue }
-    $mvNow = [Math]::Max(0, $mvNow - 6)
+    # （原来这里每说一句 -6，是 bug；心情只在你长期不理她时掉）
     if (-not $NoMemory) {
         $entry = [pscustomobject]@{ t = $now.ToString('o'); line = $line }
         $newRecent = @($entry) + @($mem.recent | Where-Object { $_ }) | Select-Object -First 30
@@ -1432,6 +1554,10 @@ $material
     }
 
     Write-Log "说了: $line"
+    # 语气词播放已停用（想开回来：取消下面几行注释，并放 wav/mp3 到 data\voice\）
+    # $vtag = ''
+    # if ($Called) { $vtag = '应声' } elseif ($angry) { $vtag = '不满' }
+    # Play-VoiceNoise $vtag
     if ($NoBubble) { Write-Output $line } else { Show-Bubble $line }
 }
 
@@ -1507,6 +1633,16 @@ function Open-ChatBubble {
     }
     Show-Bubble $line -OpenChat
     return 'opened'
+}
+
+function Start-ImWatcher {
+    try {
+        $w = Join-Path $PSScriptRoot 'im-watch.ps1'
+        if (-not (Test-Path $w)) { return }
+        $running = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match 'im-watch' }
+        if ($running) { return }
+        Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File', "`"$w`"") -WindowStyle Hidden | Out-Null
+    } catch { }
 }
 
 function Start-SubtitleWatcher {
@@ -1953,6 +2089,7 @@ try {
 if (Test-Path $PauseFlag) { Remove-Item $PauseFlag -Force -ErrorAction SilentlyContinue }
 $PID | Set-Content -Path $PidPath -Encoding ASCII
 Start-SubtitleWatcher
+Start-ImWatcher
 # Start-HotkeyWatcher  # 已停用热键
     $everyText = if ($IntervalSec -gt 0) { "$IntervalSec 秒" } else { "$IntervalMinutes 分钟" }
     Write-Log "调度器启动 (PID $PID, 每 $everyText 一句, 静默 $QuietStart-$QuietEnd)"
@@ -2055,6 +2192,29 @@ while ($true) {
         } catch { }
     }
 
+    # 洛洛心情：你超过 1 小时不理她，才慢慢掉（不说话不扣分）
+    if (-not $script:lastLuoMoodCheck) { $script:lastLuoMoodCheck = Get-Date }
+    if (((Get-Date) - $script:lastLuoMoodCheck).TotalMinutes -ge 5) {
+        $script:lastLuoMoodCheck = Get-Date
+        try {
+            $lm = Get-Content (Join-Path $DataDir 'memory.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $idleL = 0
+            if ($lm.lastUserAt) { $idleL = ((Get-Date) - [datetime]$lm.lastUserAt).TotalMinutes }
+            $mvL = 70
+            if ($null -ne $lm.moodValue) { $mvL = [int]$lm.moodValue }
+            if ($idleL -gt 5) {
+                $dropL = 5
+                if ($idleL -gt 30) { $dropL = 8 }
+                $newL = [Math]::Max(10, $mvL - $dropL)
+                if ($newL -ne $mvL) {
+                    $lm | Add-Member -NotePropertyName moodValue -NotePropertyValue $newL -Force
+                    $lm | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $DataDir 'memory.json') -Encoding UTF8
+                }
+            }
+        } catch { }
+    }
+
+$null = Write-MailboxNote
     # 主动说话
     if ($now -ge $nextSpeakAt) {
         $silentMin2 = 999
@@ -2066,6 +2226,8 @@ while ($true) {
         $nextSpeakAt = $now.AddMinutes($iv)
         if (Test-QuietHours $QuietStart $QuietEnd) { continue }
         if (-not $NoGame -and -not (Get-Process MateEngineX -ErrorAction SilentlyContinue)) { continue }
+        $ac = Test-AntiCheat
+        if ($ac) { Write-Log ("反作弊在跑（$ac），这次不开口"); continue }
         $luoOpen = [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match '-BubbleJson' -and $_.CommandLine -notmatch '-PersonaFile' })
         if ($luoOpen) { continue }
         $yjOpen = $false
