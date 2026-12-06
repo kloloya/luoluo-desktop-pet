@@ -25,11 +25,11 @@ AI真的太好用了你知道吗
 
 面板（启动 / 叫她 / 闹钟）：
 
-[面板](docs/panel.png)
+![面板](docs/panel.png)
 
 聊天窗（她会主动开口，也能接着聊）：
 
-[聊天](docs/chat.jpg)
+![聊天](docs/chat.jpg)
 
 ---
 
