@@ -31,6 +31,8 @@ param(
     [switch]$OpenChat,
     [string]$Say,
     [string]$SayAs,
+    [int]$SpeakIn = 0,
+    [string]$SpeakWhat = '',
     [int]$History,
     [string]$AddAlarm,
     [string]$AlarmText,
@@ -520,6 +522,29 @@ function New-ChatText([string]$who, [string]$line) {
 function Send-Chat {
     if ($script:sending) { return }
     $u = $script:chatInput.Text.Trim()
+
+        # 「N分钟后说……」→ 定时走代码，不调 API
+        $mT = [regex]::Match($u, '(\d+)\s*分钟(?:后|以后)[，,、 ]*(?:说|提醒我|告诉我|跟我讲)?[：:]?\s*(.+)$')
+        if ($mT.Success) {
+            $nMin = [int]$mT.Groups[1].Value
+            $what = $mT.Groups[2].Value.Trim()
+            if ($nMin -ge 1 -and $nMin -le 720 -and $what.Length -ge 1) {
+                try {
+                    $due2 = (Get-Date).AddMinutes($nMin)
+                    $ap2 = Join-Path $DataDir 'alarms.json'
+                    $al2 = @()
+                    if (Test-Path $ap2) { try { $al2 = @((Get-Content $ap2 -Raw -Encoding UTF8 | ConvertFrom-Json) | Where-Object { $_ -and $_.time }) } catch { } }
+                    $al2 = @($al2) + @([pscustomobject]@{ date = $due2.ToString('yyyy-MM-dd'); time = $due2.ToString('HH:mm'); text = $what; daily = $false; fired = $false; fixed = $true })
+                    Set-Content -Path $ap2 -Value (ConvertTo-Json -InputObject @($al2) -Depth 5) -Encoding UTF8
+                    [void]$script:chatMsgs.Children.Add((New-ChatText 'her' ("记着了，" + $nMin + " 分钟后说「" + $what + "」")))
+                    $mem2 = Get-Memory
+                    $nc = @($mem2.chat | Where-Object { $_ }) + @([pscustomobject]@{ t = (Get-Date).ToString('o'); who = 'me'; text = $u }, [pscustomobject]@{ t = (Get-Date).ToString('o'); who = 'her'; text = ("记着了，" + $nMin + " 分钟后说「" + $what + "」") })
+                    Save-Memory ([pscustomobject]@{ lastSpoke = $mem2.lastSpoke; recent = @($mem2.recent); chat = @($nc) | Select-Object -Last 40; lastUserAt = (Get-Date).ToString('o'); ignored = 0; mood = $mem2.mood; moodValue = $mem2.moodValue; notes = @($mem2.notes) })
+                    Write-Log ("定时: " + $nMin + " 分钟后 → " + $what)
+                } catch { }
+                return
+            }
+        }
     if ([string]::IsNullOrWhiteSpace($u)) { return }
     $script:chatInput.Text = ''
     $script:sending = $true
@@ -1239,6 +1264,44 @@ function Write-MailboxNote {
     } catch { }
 }
 
+function Get-DesktopSnapshot {
+    try {
+        $d = [Environment]::GetFolderPath('Desktop')
+        return @(Get-ChildItem $d -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object { $_.Name })
+    } catch { return @() }
+}
+
+function Check-DesktopChange {
+    try {
+        $f = Join-Path $DataDir 'desk.json'
+        $cur = Get-DesktopSnapshot
+        if (-not (Test-Path $f)) { ($cur | ConvertTo-Json -Compress) | Set-Content $f -Encoding UTF8; return $null }
+        $prev = @()
+        try { $prev = @(Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { }
+        if ($null -eq $prev) { $prev = @() }
+        $added = @($cur | Where-Object { $prev -notcontains $_ })
+        $removed = @($prev | Where-Object { $cur -notcontains $_ })
+        if ($added.Count -eq 0 -and $removed.Count -eq 0) { return $null }
+        ($cur | ConvertTo-Json -Compress) | Set-Content $f -Encoding UTF8
+        $parts = @()
+        if ($added.Count -gt 0) { $parts += ('多了：' + (($added | Select-Object -First 3) -join '、')) }
+        if ($removed.Count -gt 0) { $parts += ('少了：' + (($removed | Select-Object -First 3) -join '、')) }
+        return ("她桌面上有变化（" + ($parts -join '；') + "）。可以问一句，但别像查户口。")
+    } catch { return $null }
+}
+
+function Get-DesktopHint {
+    try {
+        if ((Get-Random -Maximum 100) -ge 30) { return $null }
+        $d = [Environment]::GetFolderPath('Desktop')
+        $items = @(Get-ChildItem $d -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(desktop\.ini).*' -and $_.Name -notmatch '\.lnk$' } | Select-Object -ExpandProperty Name)
+        if ($items.Count -eq 0) { return $null }
+        $n = [Math]::Min(3, $items.Count)
+        $pick = @($items | Get-Random -Count $n)
+        return ("她桌面上堆着：" + ($pick -join '、') + "。可以随口损一句，别说""文件""两个字。")
+    } catch { return $null }
+}
+
 function Get-MailboxLine {
     try {
         $state = Join-Path $DataDir 'mail.json'
@@ -1318,6 +1381,10 @@ function Invoke-Proactive([switch]$NoBubble, [switch]$NoMemory, [switch]$Called)
 $weatherLine = Get-WeatherLine
 $imLine = ''
 $mailLine = ''
+$deskLine = ''
+$deskChange = ''
+try { $dc = Check-DesktopChange; if ($dc) { $deskChange = $dc } } catch { }
+try { $dh = Get-DesktopHint; if ($dh) { $deskLine = $dh } } catch { }
 try { $mq = Get-MailboxLine; if ($mq) { $mailLine = $mq } } catch { }
 try {
     $imf = Join-Path $DataDir 'im.json'
@@ -1452,7 +1519,9 @@ $persona
 【此刻】
 现在是 $now（$week）($($now.ToString('HH:mm')))。你上次主动开口是 $ago。$appLine
 $imLine
-$mailLine
+
+
+$deskChange
 $recentLine
 
 $notesLineP
@@ -2047,6 +2116,19 @@ if ($Panel) { Show-Panel; return }
 if ($Once) { Invoke-Proactive -Called:$Called; return }
 if ($DryRun) { 1..4 | ForEach-Object { Invoke-Proactive -NoBubble -NoMemory -Called:$Called }; return }
 
+if ($SpeakIn -gt 0) {
+    try {
+        $due = (Get-Date).AddMinutes($SpeakIn)
+        $ap = Join-Path $DataDir 'alarms.json'
+        $al = @()
+        if (Test-Path $ap) { try { $al = @((Get-Content $ap -Raw -Encoding UTF8 | ConvertFrom-Json) | Where-Object { $_ -and $_.time }) } catch { } }
+        $what = if ($SpeakWhat) { $SpeakWhat } else { '到点提醒' }
+        $al = @($al) + @([pscustomobject]@{ date = $due.ToString('yyyy-MM-dd'); time = $due.ToString('HH:mm'); text = $what; daily = $false; fired = $false; fixed = $true })
+        Set-Content -Path $ap -Value (ConvertTo-Json -InputObject @($al) -Depth 5) -Encoding UTF8
+        "好，$SpeakIn 分钟后（" + $due.ToString('HH:mm') + "）她来说：「$what」"
+    } catch { "设失败: " + $_.Exception.Message }
+    return
+}
 if ($SayAs) {
     try {
         @{ text = $SayAs } | ConvertTo-Json -Compress | Set-Content (Join-Path $DataDir 'pending.json') -Encoding UTF8
@@ -2114,6 +2196,11 @@ function Save-Alarms($list) {
 
 function Invoke-Alarm($alarm) {
     $text = [string]$alarm.text
+    if ($alarm.fixed) {
+        Write-Log ("定时: $text")
+        Show-Bubble $text -OpenChat
+        return
+    }
     if ([string]::IsNullOrWhiteSpace($text)) { $text = '时间到了' }
     try {
         $persona = Get-Persona
