@@ -86,7 +86,8 @@ AI真的太好用了你知道吗
 ```
 
 - `mateEngineData`：留空就用 MateEngine 的默认位置；装到别处才需要填
-4. 双击 `launch-panel.vbs` 开面板；或直接跑：
+4. **最简单的：双击 `开始使用.cmd`** —— 它会自动建 `data\`、复制示例、开面板；
+   也可以手动双击 `launch-panel.vbs`；或直接跑：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\luoluo-proactive.ps1
