@@ -15,6 +15,11 @@ if not exist "data\myphrases.txt" if exist "data-sample\myphrases.example.txt" c
 echo [2/3] 复制示例数据（facts / memes / myphrases）
 
 set MATE=%USERPROFILE%\AppData\LocalLow\Shinymoon\MateEngineX
+if not exist "%MATE%" mkdir "%MATE%" >nul 2>nul
+if not exist "%MATE%\ZomeAI_prompt.txt" if exist "data-sample\人设模板-ZomeAI_prompt.txt" (
+    copy "data-sample\人设模板-ZomeAI_prompt.txt" "%MATE%\ZomeAI_prompt.txt" >nul
+    echo       没找到人设，已放一份默认的（可以自己改）
+)
 if exist "%MATE%\ZomeAI_prompt.txt" (
     echo [3/3] 找到 MateEngine 配置：OK
 ) else (

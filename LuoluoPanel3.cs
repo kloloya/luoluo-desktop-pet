@@ -22,7 +22,7 @@ public class LuoluoPanel : Form
     Petal[] petals = new Petal[16];
 
     Rectangle rToggle = new Rectangle(18, 98, 100, 38);
-    Rectangle rTalk = new Rectangle(126, 98, 100, 38);
+Rectangle rTalk = new Rectangle(126, 98, 100, 38);
     Rectangle rAlarm = new Rectangle(18, 144, 100, 38);
     Rectangle rCall = new Rectangle(126, 144, 100, 38);
     Rectangle rPin = new Rectangle(244, 12, 24, 22);
@@ -323,9 +323,9 @@ public class LuoluoPanel : Form
     int HitTest(Point p)
     {
         if (rToggle.Contains(p)) return 0;
-        if (rTalk.Contains(p)) return 1;
+if (rTalk.Contains(p)) return 7;
         if (rAlarm.Contains(p)) return 6;
-        if (rCall.Contains(p)) return 7;
+        // 已合并
         if (rPin.Contains(p)) return 8;
         if (rMin.Contains(p)) return 2;
         if (rClose.Contains(p)) return 3;
@@ -499,13 +499,13 @@ public class LuoluoPanel : Form
         }
 
         DrawButton(g, rToggle, running ? "暂停" : "启动", 0, false);
-        DrawButton(g, rTalk, "给夜烬告状", 1, true);
+DrawButton(g, rTalk, "叫她", 7, true);
         DrawButton(g, rAlarm, "闹钟", 6, false);
-        DrawButton(g, rCall, "叫她", 7, true);
+        // 已合并到「叫她」
 
         using (SolidBrush hint = new SolidBrush(Color.FromArgb(170, 176, 152, 158)))
         {
-            g.DrawString("点「给夜烬告状」叫他出来", fHint, hint, 18f, 192f);
+            g.DrawString("点「叫她」，她立刻开口", fHint, hint, 18f, 196f);
             g.DrawString("关掉这个窗口 = 全部停止", fHint, hint, 18f, 212f);
         }
 
