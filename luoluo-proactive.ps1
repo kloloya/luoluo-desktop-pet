@@ -21,7 +21,7 @@ param(
     [int]$IdleSeconds = 10,
     [string]$QuietStart = '',
     [string]$QuietEnd = '',
-    [int]$IntervalMinutes = 3,
+    [int]$IntervalMinutes = 5,
     [int]$IntervalSec = 0,
     [switch]$IgnoreIdle,
     [switch]$NoGame,
@@ -35,6 +35,7 @@ param(
     [string]$SpeakWhat = '',
     [int]$History,
     [string]$AddAlarm,
+    [string]$AddAlarms,
     [string]$AlarmText,
     [switch]$Daily,
     [int]$RemoveAlarm,
@@ -47,9 +48,11 @@ param(
     [int]$Forget,
     [int]$ForgetLast,
     [string]$BubbleJson,
-    [switch]$YejinChat,
     [string]$PersonaFile,
-    [string]$DataDirX
+    [string]$DataDirX,
+    [string]$ChatFile,
+    [string]$ChatText,
+    [string]$ChatOut
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,6 +128,23 @@ function Save-Memory($mem) {
     $mem | ConvertTo-Json -Depth 6 | Set-Content -Path $MemPath -Encoding UTF8
 }
 
+function Set-Emotion {
+    param([string]$text, [int]$mv, [string]$mood)
+    try {
+        $joy = 0.0; $angry = 0.0; $sorrow = 0.0; $fun = 0.0
+        if ($mood -eq 'angry' -or $mood -eq 'hurt') { $angry = 0.9; $sorrow = 0.3 }
+        elseif ($mv -lt 30) { $sorrow = 0.85; $angry = 0.35 }
+        elseif ($mv -lt 55) { $sorrow = 0.45 }
+        elseif ($mv -ge 80) { $joy = 0.85; $fun = 0.3 }
+        else { $fun = 0.6 }
+        if ($text -match '哈哈|笑|乐|草|好耶|开心|棒|嘿嘿') { $joy = [Math]::Max($joy, 1.0); $fun = 0.35 }
+        if ($text -match '哼|烦|滚|气死|讨厌') { $angry = [Math]::Max($angry, 0.9) }
+        if ($text -match '唉|难过|委屈|抱抱|想哭') { $sorrow = [Math]::Max($sorrow, 0.9) }
+        $line = "joy=$joy angry=$angry sorrow=$sorrow fun=$fun ttl=8"
+        Set-Content -LiteralPath (Join-Path $DataDir 'emotion.txt') -Value $line -Encoding UTF8 -NoNewline
+    } catch { }
+}
+
 function Update-Notes {
     param($mem, [switch]$Force)
     try {
@@ -135,11 +155,11 @@ function Update-Notes {
     try {
         if (-not $mem -or -not $mem.chat -or $mem.chat.Count -lt 12) { return }
         $recentChat = @($mem.chat | Select-Object -Last 20)
-        $chatText = ($recentChat | ForEach-Object { ($(if ($_.who -eq 'me') { '麻麻' } else { '洛洛' })) + ': ' + $_.text }) -join "`n"
+        $chatText = ($recentChat | ForEach-Object { ($(if ($_.who -eq 'me') { '她' } else { '洛洛' })) + ': ' + $_.text }) -join "`n"
         $old = @()
         if ($mem.notes) { $old = @($mem.notes) }
         $oldText = if ($old.Count) { ($old -join "`n") } else { '（还没有）' }
-        $sys = "你在帮一个角色维护长期记忆。`n已有记忆：`n$oldText`n`n最近的对话：`n$chatText`n`n任务：从对话里提取关于「麻麻」的长期事实（身份、身体、喜好、习惯、重要事件、关系）。`n- 最多 8 条，每条不超过 15 字`n- 合并已有记忆：重复的合并，过时的删掉，新的事实加上`n- 只输出记忆条目，一行一条，不要编号、不要解释、不要加冒号"
+        $sys = "你在帮一个角色维护长期记忆。`n已有记忆：`n$oldText`n`n最近的对话：`n$chatText`n`n任务：从对话里提取关于「她」的长期事实（身份、身体、喜好、习惯、重要事件、关系）。`n- 最多 8 条，每条不超过 15 字`n- 合并已有记忆：重复的合并，过时的删掉，新的事实加上`n- 只输出记忆条目，一行一条，不要编号、不要解释、不要加冒号"
         $out = Invoke-LLM -system $sys -user '更新记忆。' -maxTokens 1500 -temp 0.3
         $lines = @($out -split "`n" | ForEach-Object { $_.Trim().TrimStart('-', '·', '•', ' ').Trim() } | Where-Object { $_ -and $_.Length -ge 4 -and $_.Length -le 30 })
         if ($lines.Count -gt 0) {
@@ -224,6 +244,23 @@ function Parse-AlarmText([string]$text) {
     $due = $now.Date.AddHours($h).AddMinutes($m)
     if ($due -le $now.AddMinutes(1)) { $due = $due.AddDays(1) }
     return [pscustomobject]@{ time = $due.ToString('HH:mm'); date = $due.ToString('yyyy-MM-dd') }
+}
+function Normalize-AlarmTime([string]$s) {
+    if ([string]::IsNullOrWhiteSpace($s)) { return '' }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($ch in $s.ToCharArray()) {
+        $c = [int]$ch
+        if ($c -ge 0xFF10 -and $c -le 0xFF19) { [void]$sb.Append([char]($c - 0xFF10 + 0x30)) }
+        elseif ($c -eq 0xFF1A -or $c -eq 0xFE55) { [void]$sb.Append(':') }
+        else { [void]$sb.Append($ch) }
+    }
+    $t = $sb.ToString().Trim()
+    if ($t -match '^(\d{1,2})$') { $t = '{0:00}:00' -f [int]$matches[1] }
+    elseif ($t -match '^(\d{1,2}):(\d{1,2})$') { $t = '{0:00}:{1:00}' -f [int]$matches[1], [int]$matches[2] }
+    else { return '' }
+    $hh = [int]$t.Substring(0,2); $mm = [int]$t.Substring(3,2)
+    if ($hh -gt 23 -or $mm -gt 59) { return '' }
+    return $t
 }
 function Remove-Period([string]$s) {
     $x = $s -replace '。', '，'
@@ -414,32 +451,169 @@ function Get-SubtitleLine {
     } catch { return $null }
 }
 
-function Get-WeatherLine {
+function Get-WeatherDesc([int]$code) {
+    if ($code -ge 95) { return '打雷' }
+    if ($code -ge 80 -and $code -le 82) { return '阵雨' }
+    if ($code -ge 71 -and $code -le 77) { return '下雪' }
+    if ($code -ge 61 -and $code -le 67) { return '下雨' }
+    if ($code -ge 51 -and $code -le 57) { return '毛毛雨' }
+    if ($code -eq 45 -or $code -eq 48) { return '起雾' }
+    if ($code -ge 1 -and $code -le 3) { return '多云' }
+    return '晴'
+}
+
+function Get-WeatherInfo {
+    $cf = Join-Path $DataDir 'weather.json'
+    if (Test-Path $cf) {
+        try {
+            $c = Get-Content $cf -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($c -and $c.text -and $c.at -and ($null -ne $c.temp) -and ((Get-Date) - [datetime]$c.at).TotalMinutes -lt 30) { return $c }
+        } catch { }
+    }
     try {
-        $cf = Join-Path $DataDir 'weather.json'
-        if (Test-Path $cf) {
-            try {
-                $c = Get-Content $cf -Raw -Encoding UTF8 | ConvertFrom-Json
-                if (((Get-Date) - [datetime]$c.at).TotalMinutes -lt 30 -and $c.text) { return [string]$c.text }
-            } catch { }
-        }
         $wc = New-Object System.Net.WebClient
         $wc.Encoding = [Text.Encoding]::UTF8
-        $url = 'https://api.open-meteo.com/v1/forecast?latitude=31.47&longitude=104.68&current=temperature_2m,weather_code&timezone=Asia%2FShanghai'
+        $url = 'https://api.open-meteo.com/v1/forecast?latitude=31.47&longitude=104.68&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=1'
         $j = ($wc.DownloadString($url)) | ConvertFrom-Json
-        $temp = [int]$j.current.temperature_2m
+        $temp = [int][math]::Round([double]$j.current.temperature_2m)
+        $feels = [int][math]::Round([double]$j.current.apparent_temperature)
+        $hum = [int]$j.current.relative_humidity_2m
+        $precip = [double]$j.current.precipitation
         $code = [int]$j.current.weather_code
-        $desc = '晴'
-        if ($code -ge 1 -and $code -le 3) { $desc = '多云' }
-        elseif ($code -eq 45 -or $code -eq 48) { $desc = '起雾' }
-        elseif ($code -ge 51 -and $code -le 57) { $desc = '毛毛雨' }
-        elseif ($code -ge 61 -and $code -le 67) { $desc = '下雨' }
-        elseif ($code -ge 71 -and $code -le 77) { $desc = '下雪' }
-        elseif ($code -ge 80 -and $code -le 82) { $desc = '阵雨' }
-        elseif ($code -ge 95) { $desc = '打雷' }
-        $text = "外面$desc，$temp 度"
-        @{ text = $text; at = (Get-Date).ToString('o') } | ConvertTo-Json -Compress | Set-Content $cf -Encoding UTF8
-        return $text
+        $wind = [int][math]::Round([double]$j.current.wind_speed_10m)
+        $isDay = [int]$j.current.is_day
+        $desc = Get-WeatherDesc $code
+        $tmax = [int][math]::Round([double]$j.daily.temperature_2m_max[0])
+        $tmin = [int][math]::Round([double]$j.daily.temperature_2m_min[0])
+        $pop = [int]$j.daily.precipitation_probability_max[0]
+        $text = "外面$desc，$temp 度，今天 $tmin~$tmax 度"
+        $o = [pscustomobject]@{ text = $text; at = (Get-Date).ToString('o'); temp = $temp; feels = $feels; desc = $desc; code = $code; humidity = $hum; wind = $wind; precip = $precip; isDay = $isDay; tmax = $tmax; tmin = $tmin; pop = $pop }
+        $o | ConvertTo-Json -Compress | Set-Content $cf -Encoding UTF8
+        return $o
+    } catch { return $null }
+}
+
+function Get-WeatherLine {
+    try { $w = Get-WeatherInfo; if ($w) { return [string]$w.text } } catch { }
+    return $null
+}
+
+function Update-WeatherEvent {
+    try {
+        $w = Get-WeatherInfo
+        if (-not $w) { return $null }
+        $stFile = Join-Path $DataDir 'weather_state.json'
+        $st = $null
+        if (Test-Path $stFile) { try { $st = Get-Content $stFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+        $now = Get-Date
+        $today = $now.ToString('yyyy-MM-dd')
+        $code = [int]$w.code
+        $temp = [int]$w.temp
+        $pop = [int]$w.pop
+        $isRain = ($code -ge 51 -or [double]$w.precip -gt 0.1)
+        $isSnow = ($code -ge 71 -and $code -le 77)
+        $wasRain = $false
+        $lastTemp = $null
+        $lastAt = $null
+        $said = @{}
+        if ($st) {
+            if ($null -ne $st.wasRain) { $wasRain = [bool]$st.wasRain }
+            if ($null -ne $st.lastTemp) { $lastTemp = [int]$st.lastTemp }
+            if ($st.lastAt) { try { $lastAt = [datetime]$st.lastAt } catch { } }
+            if ($st.said) {
+                foreach ($p in $st.said.PSObject.Properties) { $said[$p.Name] = [string]$p.Value }
+            }
+        }
+        $event = $null
+        $kind = ''
+        if ($isRain -and $isSnow -and $said['snow'] -ne $today) {
+            $kind = 'snow'; $event = '外面开始下雪了'
+        }
+        elseif ($isRain -and -not $wasRain -and $said['rain'] -ne $today -and $now.Hour -ge 6) {
+            $kind = 'rain'
+            if ($code -ge 95) { $event = '外面打雷下雨了' } else { $event = '外面开始下雨了' }
+        }
+        elseif ($said['pop'] -ne $today -and $pop -ge 70 -and -not $isRain -and $now.Hour -ge 6 -and $now.Hour -lt 20) {
+            $kind = 'pop'; $event = "今天降水概率 $pop%，可能会下雨"
+        }
+        elseif ($null -ne $lastTemp -and $said['tempdrop'] -ne $today -and $lastAt -and (((Get-Date) - $lastAt).TotalHours -le 12) -and $temp -le ($lastTemp - 5)) {
+            $kind = 'tempdrop'; $event = "比刚才降了 $($lastTemp - $temp) 度"
+        }
+        elseif ($said['extreme'] -ne $today -and ($temp -ge 34 -or $temp -le 0)) {
+            $kind = 'extreme'
+            if ($temp -ge 34) { $event = "外面 $temp 度，很热" } else { $event = "外面 $temp 度，很冷" }
+        }
+        if ($kind) { $said[$kind] = $today }
+        $newSt = [pscustomobject]@{ wasRain = $isRain; lastTemp = $temp; lastAt = $now.ToString('o'); said = $said }
+        try { $newSt | ConvertTo-Json -Compress | Set-Content $stFile -Encoding UTF8 } catch { }
+        if ($event) {
+            $ef = Join-Path $DataDir 'weather_event.json'
+            @{ text = $event; kind = $kind; at = $now.ToString('o') } | ConvertTo-Json -Compress | Set-Content $ef -Encoding UTF8
+            return $event
+        }
+        return $null
+    } catch { return $null }
+}
+
+function Test-Internet {
+    try {
+        $targets = @(@('223.5.5.5', 53), @('www.baidu.com', 443), @('api.deepseek.com', 443))
+        foreach ($t in $targets) {
+            try {
+                $c = New-Object System.Net.Sockets.TcpClient
+                $iar = $c.BeginConnect([string]$t[0], [int]$t[1], $null, $null)
+                $ok = $iar.AsyncWaitHandle.WaitOne(1200, $false)
+                if ($ok) {
+                    try { $c.EndConnect($iar); $c.Close(); return $true } catch { $c.Close() }
+                } else { $c.Close() }
+            } catch { }
+        }
+        return $false
+    } catch { return $false }
+}
+
+function Update-NetworkEvent {
+    try {
+        $sf = Join-Path $DataDir 'net_state.json'
+        $st = $null
+        if (Test-Path $sf) { try { $st = Get-Content $sf -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+        $online = Test-Internet
+        $now = Get-Date
+        $wasOnline = $true
+        $misses = 0
+        $downSince = $null
+        if ($st) {
+            if ($null -ne $st.online) { $wasOnline = [bool]$st.online }
+            if ($null -ne $st.misses) { $misses = [int]$st.misses }
+            if ($st.downSince) { try { $downSince = [datetime]$st.downSince } catch { } }
+        }
+        $ev = $null
+        if ($online) {
+            if (-not $wasOnline) {
+                $txt = '网络恢复了'
+                if ($downSince) {
+                    $mins = [Math]::Max(1, [int]((New-TimeSpan -Start $downSince -End $now).TotalMinutes))
+                    $txt = "刚才断网了大概 $mins 分钟，现在好了"
+                }
+                @{ text = $txt; at = $now.ToString('o') } | ConvertTo-Json -Compress | Set-Content (Join-Path $DataDir 'net_event.json') -Encoding UTF8
+                $ev = [pscustomobject]@{ kind = 'up'; text = $txt }
+            }
+            $newSt = [pscustomobject]@{ online = $true; misses = 0; downSince = $null; lastCheck = $now.ToString('o') }
+        } else {
+            $misses = $misses + 1
+            if ($wasOnline -and $misses -ge 2) {
+                $newSt = [pscustomobject]@{ online = $false; misses = $misses; downSince = $now.ToString('o'); lastCheck = $now.ToString('o') }
+                $ev = [pscustomobject]@{ kind = 'down'; text = '网络断了' }
+                Write-Log '网络: 断线'
+            } elseif (-not $wasOnline) {
+                $ds = if ($downSince) { $downSince.ToString('o') } else { $now.ToString('o') }
+                $newSt = [pscustomobject]@{ online = $false; misses = $misses; downSince = $ds; lastCheck = $now.ToString('o') }
+            } else {
+                $newSt = [pscustomobject]@{ online = $true; misses = $misses; downSince = $null; lastCheck = $now.ToString('o') }
+            }
+        }
+        $newSt | ConvertTo-Json -Compress | Set-Content $sf -Encoding UTF8
+        return $ev
     } catch { return $null }
 }
 
@@ -506,7 +680,7 @@ function New-ChatText([string]$who, [string]$line) {
     $t.TextWrapping = 'Wrap'
     $t.Width = 300
     $t.Margin = New-Object System.Windows.Thickness 0, 2, 0, 2
-    $t.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $t.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $t.FontSize = 14
     $t.LineHeight = 21
     if ($who -eq 'me') {
@@ -641,31 +815,37 @@ function Send-Chat {
         } catch { }
         if ($mem -and $mem.notes) { $notesLine += "`n【你记得的事】`n" + (($mem.notes | ForEach-Object { "- $_" }) -join "`n") + "`n" }
         $histText = ''
+        $justSaid = @($mem.chat | Where-Object { $_ -and $_.who -eq 'me' } | Select-Object -Last 3 | ForEach-Object { [string]$_.text })
+        $justBlock = ''
+        if ($justSaid.Count -gt 0) { $justBlock = "`n【她刚刚已经说过的话，别再当成新问题问一遍】`n" + (($justSaid | ForEach-Object { "- $_" }) -join "`n") }
         if ($chatHist.Count -gt 0) {
-            $herLabel = if ($PersonaFile) { '皮屑' } else { '麻麻' }
+            $herLabel = if ($PersonaFile) { '她' } else { '她' }
             $histText = ($chatHist | ForEach-Object { if ($_.who -eq 'me') { "${herLabel}: $($_.text)" } else { "你: $($_.text)" } }) -join "`n"
         }
     $system = @"
 $persona
 
 【现在】
-你和麻麻正在说话——她就在你眼前，你也在这儿。刚才是你先开的口。
+你和她正在说话——她就在你眼前，你也在这儿。刚才是你先开的口。
 $chatApp
 $notesLine
 现在是 $((Get-Date).ToString('yyyy年M月d日 dddd HH:mm'))。她问几点就照这个答,不许自己猜。
 $alarmNote
 $(if ($mem.mood -eq 'angry') { "你刚才等了她很久她没回,你还在气头上:这一句短、带刺、可以不理人,但她要是哄你就松口。不要解释为什么生气。" } else { "" })
+
 $histText
+$justBlock
 
 【规则】
 $(if ($hurt) { "你刚被骂了。回一句就够:冷、短、不接茬。可以只回「行」或者「随你」,不解释、不讨好、不立刻原谅。" } elseif ($soft -and $wasHurt) { "她在哄你。你已经松口了:别扭一句就过去,别再端着,也别反过来损她。" } else { "" })
-- 口语,通常 1~2 句,最多 45 字;对麻麻可以两三句、60 字内,不要 emoji
+- 口语,通常 1~2 句,最多 45 字;对她可以两三句、60 字内,不要 emoji
 - 偶尔多给半句软的,比如"累就歇着,我在""别硬撑,我看着呢";不要每次都只回三个字
 - 她要是说伤心、想你了、求安慰:先接住,别用"哦""嗯""行"打发,别讲道理
-- 对麻麻可以偶尔温柔一句、打趣一句;别一直端着
+- 对她可以偶尔温柔一句、打趣一句;别一直端着
 - 别老用"我在"这种话,换着说;同一句关心话不要连着用
 - 她**已经出院了**，不许再提医院、住院、检查、病房；要问就问在家的事
 - 同一段对话里不重复上一句用过的句式（别连说两句"解释吧"）；要换说法，或者更短
+- 同一句关心话一天只用一次（比如"手凉不凉"）；说过了就换说法：穿够没 / 窗户关没 / 别硬扛
 - 不要解释、不要补充理由、不要说教;话可以留白,但**结尾要完整**,想停就用"……",不许断在半个词上
 - 别人问一句,你答一句,不要主动展开
 - 像网友聊天,不要动作描写、不要用 *星号*、不写旁白
@@ -683,7 +863,7 @@ $(if ($hurt) { "你刚被骂了。回一句就够:冷、短、不接茬。可以
 $persona
 
 【现在】
-你在跟皮屑聊天,她管你叫老夜。
+你在跟她聊天,她管你叫老夜。
 现在是 $((Get-Date).ToString('yyyy年M月d日 dddd HH:mm'))。
 【她那边的动静】
 $luoRecent
@@ -734,8 +914,9 @@ $histText
                 lastUserAt = $nowIso; ignored = 0; mood = ''
                 moodValue = $mvY; notes = @($mem.notes)
             })
+            Set-Emotion -text $reply -mv $mvY -mood ''
             try { if ($script:yjMoodFill) { $script:yjMoodFill.Width = [double]([Math]::Max(2, 64 * $mvY / 100.0)); $c = if ($mvY -lt 30) { [System.Windows.Media.Color]::FromArgb(255,120,40,48) } elseif ($mvY -lt 60) { [System.Windows.Media.Color]::FromArgb(255,208,42,56) } else { [System.Windows.Media.Color]::FromArgb(255,236,96,96) }; $script:yjMoodFill.Background = New-Object System.Windows.Media.SolidColorBrush $c } } catch { }
-            Write-Log "对话: 皮屑->$u / 夜烬->$reply"
+            Write-Log "对话: 她->$u / 夜烬->$reply"
             return
         }
         $reply = Invoke-LLM -system $system -user $u -maxTokens 800 -temp 0.85
@@ -779,7 +960,8 @@ $histText
             lastUserAt = $nowIso; ignored = 0; mood = $(if ($hurt) { 'hurt' } else { '' })
             moodValue = [Math]::Min(100, $mvUser); notes = @($mem.notes)
         })
-        Write-Log "对话: 皮屑->$u / 洛洛->$reply"
+        Set-Emotion -text $reply -mv ([int][Math]::Min(100, $mvUser)) -mood $(if ($hurt) { 'hurt' } else { '' })
+        Write-Log "对话: 她->$u / 洛洛->$reply"
         $lastSum = $null
         try { if ($mem.lastSumAt) { $lastSum = [datetime]$mem.lastSumAt } } catch { }
         if (($newChat.Count -ge 12) -and (-not $lastSum -or ((Get-Date) - $lastSum).TotalMinutes -ge 40)) {
@@ -801,7 +983,159 @@ $histText
     }
 }
 
+function Invoke-ChatOnce([string]$Text) {
+    $u = ([string]$Text).Trim()
+    if (-not $u) { return '……你说。' }
+    $persona = Get-Persona
+    $mem = Get-Memory
+    $oldChat = @(); if ($mem -and $mem.chat) { $oldChat = @($mem.chat) }
+    $oldRecent = @(); if ($mem -and $mem.recent) { $oldRecent = @($mem.recent) }
+    $oldNotes = @(); if ($mem -and $mem.notes) { $oldNotes = @($mem.notes) }
+    $chatHist = @()
+    if ($oldChat.Count -gt 0) { $chatHist = @($oldChat | Select-Object -Last 10) }
+
+    $hurtWords = @('滚', '傻', '蠢', '闭嘴', '讨厌', '废物', '神经病', '有病', '别烦我')
+    $softWords = @('对不起', '抱歉', '我错了', '别气', '不生气', '哄', '原谅', '乖', '我错啦')
+    $hurt = ($u -match '你.{0,4}烦|烦.{0,3}你|真烦|烦死|滚|傻|蠢|闭嘴|讨厌|废物|有病')
+    foreach ($w in $hurtWords) { if ($u -like "*$w*") { $hurt = $true; break } }
+    $soft = $false
+    if (-not $hurt) { foreach ($w in $softWords) { if ($u -like "*$w*") { $soft = $true; break } } }
+    $wasHurt = ($mem -and $mem.mood -eq 'hurt')
+
+    $chatApp = ''
+    try {
+        $cc = Get-BestContext
+        if ($cc) {
+            if ($cc.label) { $chatApp = "她那边现在：$($cc.label)" }
+            if ($cc.title) { if ($chatApp) { $chatApp += "（窗口标题：$($cc.title)）" } else { $chatApp = "她那边现在开着：$($cc.title)" } }
+        }
+    } catch { }
+    if (-not $chatApp) { $chatApp = [string]$script:ctxApp }
+    $herPhrase = ''
+    try {
+        $minePh = Join-Path $DataDir 'myphrases.txt'
+        if (Test-Path $minePh) {
+            $my = @(Get-Content $minePh -Encoding UTF8 | Where-Object { $_.Trim() })
+            if ($my.Count -gt 0 -and (Get-Random -Maximum 100) -lt 45) { $herPhrase = ([string]($my | Get-Random)).Trim() }
+        }
+        if (-not $herPhrase) {
+            $phFile = Join-Path $DataDir 'phrases.json'
+            if (Test-Path $phFile) {
+                $pl = @(Get-Content $phFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+                if ($pl.Count -gt 0 -and (Get-Random -Maximum 100) -lt 35) { $herPhrase = [string]($pl | Get-Random) }
+            }
+        }
+    } catch { }
+    if ($herPhrase) { if ($chatApp) { $chatApp += "；" } ; $chatApp += "（你最近学了她一个说法：「$herPhrase」，这轮可以自然用一下，别硬塞）" }
+    try {
+        $mf = Join-Path $DataDir 'memes.txt'
+        if ((Test-Path $mf) -and (Get-Random -Maximum 100) -lt 22) {
+            $ml = @(Get-Content $mf -Encoding UTF8 | Where-Object { $_.Trim() })
+            if ($ml.Count -gt 0) {
+                $one = [string]($ml | Get-Random)
+                $parts = $one -split '\|', 2
+                if ($parts.Count -eq 2) { $chatApp += "；（今天可以用一个梗：「$($parts[0])」意思是$($parts[1])。用得自然一点，别解释梗，接不上就别硬用）" }
+            }
+        }
+    } catch { }
+    try { $wLine = Get-WeatherLine; if ($wLine) { if ($chatApp) { $chatApp += "；$wLine" } else { $chatApp = $wLine } } } catch { }
+    try { $sub = Get-SubtitleLine; if ($sub) { if ($chatApp) { $chatApp += "，屏幕上正说着：$sub" } else { $chatApp = "屏幕上正说着：$sub" } } } catch { }
+    if ($chatApp) { $chatApp += '；' }
+    $chatApp += '她这会是在 QQ 上给你发消息'
+
+    $notesLine = ''
+    try {
+        $factsPath = Join-Path $DataDir 'facts.txt'
+        if (Test-Path $factsPath) {
+            $fl = @(Get-Content $factsPath -Encoding UTF8 | Where-Object { $_.Trim() })
+            if ($fl.Count -gt 0) { $notesLine += "`n【她反复叮嘱你记住的事】`n" + (($fl | ForEach-Object { "- $($_.Trim())" }) -join "`n") }
+        }
+    } catch { }
+    try {
+        $rp = Join-Path $DataDir 'repeated.json'
+        if (Test-Path $rp) {
+            $rl = @(Get-Content $rp -Raw -Encoding UTF8 | ConvertFrom-Json)
+            if ($rl.Count -gt 0) { $notesLine += "`n【她反复提到、你要记着的】`n" + (($rl | ForEach-Object { "- $_" }) -join "`n") }
+        }
+    } catch { }
+    if ($oldNotes.Count -gt 0) { $notesLine += "`n【你记得的事】`n" + (($oldNotes | ForEach-Object { "- $_" }) -join "`n") + "`n" }
+    $histText = ''
+    $justSaid = @($oldChat | Where-Object { $_ -and $_.who -eq 'me' } | Select-Object -Last 3 | ForEach-Object { [string]$_.text })
+    $justBlock = ''
+    if ($justSaid.Count -gt 0) { $justBlock = "`n【她刚刚已经说过的话，别再当成新问题问一遍】`n" + (($justSaid | ForEach-Object { "- $_" }) -join "`n") }
+    if ($chatHist.Count -gt 0) {
+        $histText = ($chatHist | ForEach-Object { if ($_.who -eq 'me') { "她: $($_.text)" } else { "你: $($_.text)" } }) -join "`n"
+    }
+    $alarmNote = ''
+    $moodNow = ''
+    if ($mem -and $mem.mood) { $moodNow = [string]$mem.mood }
+    $system = @"
+$persona
+
+【现在】
+你和她正在说话——她这会是在 QQ 上给你发消息。
+$chatApp
+$notesLine
+现在是 $((Get-Date).ToString('yyyy年M月d日 dddd HH:mm'))。她问几点就照这个答,不许自己猜。
+$alarmNote
+$(if ($moodNow -eq 'angry') { "你刚才等了她很久她没回,你还在气头上:这一句短、带刺、可以不理人,但她要是哄你就松口。不要解释为什么生气。" } else { "" })
+
+$histText
+$justBlock
+
+【规则】
+$(if ($hurt) { "你刚被骂了。回一句就够:冷、短、不接茬。可以只回「行」或者「随你」,不解释、不讨好、不立刻原谅。" } elseif ($soft -and $wasHurt) { "她在哄你。你已经松口了:别扭一句就过去,别再端着,也别反过来损她。" } else { "" })
+- 口语,通常 1~2 句,最多 45 字;对她可以两三句、60 字内,不要 emoji
+- 偶尔多给半句软的,比如"累就歇着,我在""别硬撑,我看着呢";不要每次都只回三个字
+- 她要是说伤心、想你了、求安慰:先接住,别用"哦""嗯""行"打发,别讲道理
+- 对她可以偶尔温柔一句、打趣一句;别一直端着
+- 别老用"我在"这种话,换着说;同一句关心话不要连着用
+- 她**已经出院了**，不许再提医院、住院、检查、病房；要问就问在家的事
+- 同一段对话里不重复上一句用过的句式（别连说两句"解释吧"）；要换说法，或者更短
+- 同一句关心话一天只用一次（比如"手凉不凉"）；说过了就换说法：穿够没 / 窗户关没 / 别硬扛
+- 不要解释、不要补充理由、不要说教;话可以留白,但**结尾要完整**,想停就用"……",不许断在半个词上
+- 别人问一句,你答一句,不要主动展开
+- 像网友聊天,不要动作描写、不要用 *星号*、不写旁白
+- 接着上面的话说,不要复述、不要总结、不要写"用户:"之类的标签
+"@
+    $reply = Invoke-LLM -system $system -user $u -maxTokens 800 -temp 0.85
+    $reply = ($reply -replace '^["“”]|["“”]$', '').Trim()
+    $reply = Remove-Period $reply
+    if (-not $reply) {
+        try { $reply = Invoke-LLM -system $system -user ($u + "`n`n（用你自己的话说一句，别太长）") -maxTokens 700 -temp 0.9 } catch { }
+        $reply = ($reply -replace '^["“”]|["“”]$', '').Trim()
+        $reply = Remove-Period $reply
+    }
+    if (-not $reply) { $reply = '……我在，你慢慢说。' }
+    if ($reply -and $reply.Length -gt 4 -and $reply -notmatch '[，。？！…~～、]$') {
+        $tail = $reply.Substring($reply.Length - 1)
+        if ('别的不就是跟在和跟把被让' -like "*$tail*") {
+            $cut = $reply.LastIndexOfAny([char[]]@('，','。','？','！','…','、'))
+            if ($cut -gt 3) { $reply = $reply.Substring(0, $cut) } else { $reply = $reply + "……" }
+        }
+    }
+    $mvUser = 70
+    if ($mem -and $null -ne $mem.moodValue) { $mvUser = [int]$mem.moodValue }
+    if ($hurt) { $mvUser = [Math]::Max(0, $mvUser - 25) }
+    elseif ($soft) { $mvUser = [Math]::Min(100, $mvUser + 6) }
+    else { $mvUser = [Math]::Min(100, $mvUser + 2) }
+    $nowIso = (Get-Date).ToString('o')
+    $newChat = @($oldChat | Where-Object { $_ }) + @(
+        [pscustomobject]@{ t = $nowIso; who = 'me'; text = $u },
+        [pscustomobject]@{ t = $nowIso; who = 'her'; text = $reply }
+    ) | Select-Object -Last 40
+    Save-Memory ([pscustomobject]@{
+        lastSpoke = $nowIso; recent = $oldRecent; chat = $newChat
+        lastUserAt = $nowIso; ignored = 0; mood = $(if ($hurt) { 'hurt' } else { '' })
+        moodValue = [Math]::Min(100, $mvUser); notes = $oldNotes
+    })
+    Set-Emotion -text $reply -mv ([int][Math]::Min(100, $mvUser)) -mood $(if ($hurt) { 'hurt' } else { '' })
+    Write-Log "对话(QQ): 她->$u / 洛洛->$reply"
+    return $reply
+}
 function Show-BubbleWindow {
+    # 打开聊天窗 = 恢复主动说话
+    try { if (Test-Path $PauseFlag) { Remove-Item $PauseFlag -Force -ErrorAction SilentlyContinue } } catch { }
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -890,7 +1224,7 @@ public class WSX {
     $script:chatPin.Width = 24
     $script:chatPin.Height = 18
     $script:chatPin.Padding = New-Object System.Windows.Thickness 0
-    $script:chatPin.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $script:chatPin.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $script:chatPin.FontSize = 11
     $script:chatPin.Background = [System.Windows.Media.Brushes]::Transparent
     $script:chatPin.BorderThickness = New-Object System.Windows.Thickness 0
@@ -958,7 +1292,7 @@ public class WSX {
 
     $script:chatInput = New-Object System.Windows.Controls.TextBox
     $script:chatInput.Width = 208
-    $script:chatInput.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $script:chatInput.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $script:chatInput.FontSize = 14
     $script:chatInput.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 244, 240, 238))
     $script:chatInput.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 40, 38, 46))
@@ -975,7 +1309,7 @@ public class WSX {
     $script:chatSend.Content = '说'
     $script:chatSend.Width = 46
     $script:chatSend.Margin = New-Object System.Windows.Thickness 8, 0, 0, 0
-    $script:chatSend.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $script:chatSend.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $script:chatSend.FontSize = 13
     $script:chatSend.Foreground = [System.Windows.Media.Brushes]::WhiteSmoke
     if ($PersonaFile) {
@@ -990,7 +1324,7 @@ public class WSX {
 
     $hint = New-Object System.Windows.Controls.TextBlock
     $hint.Text = if ($PersonaFile) { '点一下 · 回他' } else { '点一下 · 回她' }
-    $hint.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $hint.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $hint.FontSize = 10
     $hint.Margin = New-Object System.Windows.Thickness 0, 6, 0, 0
     $hint.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(150, 200, 190, 190))
@@ -1125,6 +1459,9 @@ public class WSX {
     # 未钉住时不抢置顶，避免两个窗口打架
 
     $script:chatClose.Add_Click({ $script:chatWin.Close() })
+    $script:chatWin.Add_Closed({
+        try { Set-Content -Path $PauseFlag -Value (Get-Date).ToString('o') -Encoding ASCII } catch { }
+    })
     $script:chatWin.Add_MouseRightButtonUp({ if (-not $script:pinned) { $script:chatWin.Close() } })
     $script:chatWin.Add_KeyDown({
         param($s, $e)
@@ -1232,23 +1569,30 @@ function Write-MailboxNote {
         if (Test-Path $state) { try { $last = Get-Content $state -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
         if ($last -and $last.at) { if (((Get-Date) - [datetime]$last.at).TotalMinutes -lt 120) { return } }
         $pool = @(
-            '今天翻到一张旧纸，上面写着你的名字，字挺丑'
-            '我在你桌上放了个东西，别问我从哪来的'
-            '如果我哪天不说话了，你就当我睡着了'
-            '你上次念的那句，我记下了'
-            '别老翻我东西——算了，翻吧'
-            '外面风大，窗关了吗'
-            '我在这边坐着，你忙你的'
-            '抽屉第三格有东西，自己看'
-            '有人替你记着，不是没人'
-            '这条写完我也不会承认写过'
+            "别老翻我东西——算了，翻吧。今天风大，你窗户关没关。我在那边坐着，你忙你的。",
+            "桌上放了点东西，别问我从哪来的。你要是不喜欢就收起来，别扔。",
+            "我今天没做什么，就看着你忙。你忙起来很吵，安静下来更吵。",
+            "水在左手边，凉的。记得热一下，别又灌下去。我不催第二遍。",
+            "你要是哪天不想说话，就不用说。我这边不用交差。",
+            "翻到这张纸的时候，别太用力。纸很薄，我写得也不深。",
+            "有人替你记着这些小事，不是没人。这话我只写一遍。",
+            "你笑起来的时候，声音比平时高一点。自己没发现吧。",
+            "今天有点久。我不是在等你，我只是没走。",
+            "别问我在写什么。你看到的就是全部，剩下的我不写。"
         )
         $text = $pool | Get-Random
-        if ((Get-Random -Maximum 100) -lt 20) {
-            try { $text = Invoke-LLM -system '你是「克劳洛娅」。写一句留给她的短话，15~25 字，像随手写在纸条上的，不解释、不煽情、不用句号结尾。' -user '写一句。' -maxTokens 400 -temp 1.1 } catch { }
-            $text = ($text -replace '\s+', '').Trim()
-            if (-not $text -or $text.Length -lt 6) { $text = $pool | Get-Random }
-        }
+        if ($text.Length -lt 40) { $extra = ($pool | Where-Object { $_ -ne $text } | Get-Random); $text = $text + " " + $extra }
+        $noteCtx = ''
+        try {
+            $nm = Get-Memory
+            $recentC = @($nm.chat | Where-Object { $_ } | Select-Object -Last 10 | ForEach-Object { ($(if ($_.who -eq 'me') { '她' } else { '你' })) + ': ' + $_.text }) -join "`n"
+            $noteCtx = "最近的对话：`n" + $recentC + "`n`n你记得的事：`n" + ((@($nm.notes) | ForEach-Object { "- $_" }) -join "`n")
+        } catch { }
+        try { $text = Invoke-LLM -system ('你是「克劳洛娅」。根据下面最近的事，写一张留在她桌上的便签：2~4 句，40~90 字，像随手写的，可以提到最近发生的一件小事；不解释、不煽情、不用句号结尾。' + "`n" + $noteCtx) -user '写一张。' -maxTokens 500 -temp 1.1 } catch { }
+        $text = ($text -replace "\r?\n", "。") -replace "\s+", " "
+        $text = $text.TrimEnd("。")
+        if (-not $text -or $text.Length -lt 10) { $text = $pool | Get-Random }
+        if (-not $text -or $text.Length -lt 10) { Write-Log ('便签生成失败，用池子：' + ($noteCtx.Length)) }
         # 先存档旧的
         try {
             if ((Test-Path $file) -and ((Get-Item $file).Length -gt 10)) {
@@ -1260,7 +1604,7 @@ function Write-MailboxNote {
             }
         } catch { }
         Set-Content -Path $file -Value $text -Encoding UTF8
-        @{ at = (Get-Date).ToString('o'); text = $text; acked = $false; seen = $false } | ConvertTo-Json -Compress | Set-Content $state -Encoding UTF8
+        @{ at = (Get-Date).ToString('o'); text = $text; orig = $text; acked = $false; seen = $false } | ConvertTo-Json -Compress | Set-Content $state -Encoding UTF8
     } catch { }
 }
 
@@ -1279,8 +1623,8 @@ function Check-DesktopChange {
         $prev = @()
         try { $prev = @(Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { }
         if ($null -eq $prev) { $prev = @() }
-        $added = @($cur | Where-Object { $prev -notcontains $_ })
-        $removed = @($prev | Where-Object { $cur -notcontains $_ })
+        $added = @($cur | Where-Object { $prev -notcontains $_ -and $_ -ne '洛洛的信箱' })
+        $removed = @($prev | Where-Object { $cur -notcontains $_ -and $_ -ne '洛洛的信箱' })
         if ($added.Count -eq 0 -and $removed.Count -eq 0) { return $null }
         ($cur | ConvertTo-Json -Compress) | Set-Content $f -Encoding UTF8
         $parts = @()
@@ -1292,12 +1636,20 @@ function Check-DesktopChange {
 
 function Get-DesktopHint {
     try {
-        if ((Get-Random -Maximum 100) -ge 30) { return $null }
+        if ((Get-Random -Maximum 100) -ge 10) { return $null }
         $d = [Environment]::GetFolderPath('Desktop')
         $items = @(Get-ChildItem $d -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(desktop\.ini).*' -and $_.Name -notmatch '\.lnk$' } | Select-Object -ExpandProperty Name)
         if ($items.Count -eq 0) { return $null }
-        $n = [Math]::Min(3, $items.Count)
-        $pick = @($items | Get-Random -Count $n)
+        $usedFile = Join-Path $DataDir 'desk_used.json'
+        $used = @()
+        try { if (Test-Path $usedFile) { $used = @(Get-Content $usedFile -Raw -Encoding UTF8 | ConvertFrom-Json) } } catch { }
+        $fresh = @($items | Where-Object { $used -notcontains $_ })
+        if ($fresh.Count -eq 0) { $fresh = $items; $used = @() }
+        $n = [Math]::Min(2, $fresh.Count)
+        $pick = @($fresh | Get-Random -Count $n)
+        $used = @($used + $pick)
+        if ($used.Count -gt 10) { $used = @($used[($used.Count-10)..($used.Count-1)]) }
+        try { ($used | ConvertTo-Json -Compress) | Set-Content $usedFile -Encoding UTF8 } catch { }
         return ("她桌面上堆着：" + ($pick -join '、') + "。可以随口损一句，别说""文件""两个字。")
     } catch { return $null }
 }
@@ -1316,12 +1668,15 @@ function Get-MailboxLine {
         # 她改了纸（写回话）
         if ($item.LastWriteTime -gt $wr.AddSeconds(5) -and -not $m.replied) {
             $their = (Get-Content $file -Raw -Encoding UTF8).Trim()
+            if ($m.orig -and $their.StartsWith($m.orig)) { $their = $their.Substring($m.orig.Length).Trim() }
+            $their = ($their -replace "`r?`n", " ").Trim()
             if ($their.Length -gt 80) { $their = $their.Substring(0,80) }
             $m | Add-Member -NotePropertyName replied -NotePropertyValue $true -Force
             $m | Add-Member -NotePropertyName text -NotePropertyValue $their -Force
             $m | Add-Member -NotePropertyName at -NotePropertyValue (Get-Date).ToString('o') -Force
             $m | ConvertTo-Json -Compress | Set-Content $state -Encoding UTF8
-            return ("她在桌面那张纸上回了一行字：「" + $their + "」。你可以接一句，别解释那张纸是什么。")
+            $script:mailReplyMode = $true
+            return ("【必须回应】你之前在那张纸上写过：「" + $m.orig + "」。她现在回了：「" + $their + "」。这一句就接她这句话，别答别的，别解释那张纸，也别复述她的话。")
         }
         # 她打开过（只读）
         if ($item.LastAccessTime -gt $wr.AddSeconds(5) -and -not $m.acked) {
@@ -1369,7 +1724,7 @@ function Invoke-Proactive([switch]$NoBubble, [switch]$NoMemory, [switch]$Called)
     $appTitle = if ($ctx2) { $ctx2.title } else { $null }
     $appLine = ''
     if ($appLabel) {
-        $appLine = "麻麻现在在$appLabel"
+        $appLine = "她现在在$appLabel"
         if ($appTitle) { $appLine += "（窗口标题：$appTitle）" }
         if ($appLabel -eq '看片听歌' -and $appTitle) {
             $ly = Get-LyricSnippet $appTitle
@@ -1377,7 +1732,7 @@ function Invoke-Proactive([switch]$NoBubble, [switch]$NoMemory, [switch]$Called)
         }
         $appLine += "。"
     }
-    elseif ($appTitle) { $appLine = "麻麻现在开着：$appTitle。" }
+    elseif ($appTitle) { $appLine = "她现在开着：$appTitle。" }
 $weatherLine = Get-WeatherLine
 $imLine = ''
 $mailLine = ''
@@ -1391,7 +1746,7 @@ try {
     if (Test-Path $imf) {
         $im = Get-Content $imf -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($im.lines -and ((Get-Date) - [datetime]$im.at).TotalMinutes -lt 8) {
-            $imLine = "麻麻在QQ群里跟人聊天，屏幕上最近几句：" + ((@($im.lines)) -join " / ") + "。可以插一句，别复述整句，别点评谁说了什么"
+            $imLine = "她在QQ群里跟人聊天，屏幕上最近几句：" + ((@($im.lines)) -join " / ") + "。可以插一句，别复述整句，别点评谁说了什么"
         }
     }
 } catch { }
@@ -1460,8 +1815,8 @@ if ($weatherLine) { $appLine += $weatherLine + "。" }
                 $past = @($pool | Select-Object -Last 40 | Select-Object -First ($pool.Count - 4))
                 $p1 = ($past | Get-Random)
                 $p2 = ($past | Get-Random)
-                $material = "【可以拿来用的话头】`n- " + $(if ($p1.who -eq 'me') { "皮屑说过：" } else { "你自己说过：" }) + $p1.text
-                if ($p2 -and $p2.text -ne $p1.text) { $material += "`n- " + $(if ($p2.who -eq 'me') { "皮屑说过：" } else { "你自己说过：" }) + $p2.text }
+                $material = "【可以拿来用的话头】`n- " + $(if ($p1.who -eq 'me') { "她说过：" } else { "你自己说过：" }) + $p1.text
+                if ($p2 -and $p2.text -ne $p1.text) { $material += "`n- " + $(if ($p2.who -eq 'me') { "她说过：" } else { "你自己说过：" }) + $p2.text }
             }
     if ($dailyChosen) { $material = '' }
         } catch { }
@@ -1482,6 +1837,28 @@ if ($weatherLine) { $appLine += $weatherLine + "。" }
         $seed = "问她自己的生活：" + $pickD + "（问她吃饭/睡觉/出门/身体，不要问她房间里的东西）"
         $dailyChosen = $true
     }
+    try {
+        $wef = Join-Path $DataDir 'weather_event.json'
+        if (-not $Called -and (Test-Path $wef)) {
+            $weo = Get-Content $wef -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($weo -and $weo.text -and ((Get-Date) - [datetime]$weo.at).TotalHours -lt 3) {
+                $seed = "天气：" + [string]$weo.text + "。就着这件事顺口说一句，别照抄，别像天气预报"
+                $dailyChosen = $true
+                Remove-Item $wef -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } catch { }
+    try {
+        $nef = Join-Path $DataDir 'net_event.json'
+        if (-not $Called -and (Test-Path $nef)) {
+            $neo = Get-Content $nef -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($neo -and $neo.text -and ((Get-Date) - [datetime]$neo.at).TotalHours -lt 2) {
+                $seed = "网络：" + [string]$neo.text + "。就着这件事顺口说一句，别照抄，别像报故障"
+                $dailyChosen = $true
+                Remove-Item $nef -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } catch { }
     $avoid = ''
     if ($recent.Count -gt 0) { $avoid = "【最近说过，这一句不许再提】`n" + (($recent | Select-Object -First 6 | ForEach-Object { "- $_" }) -join "`n") }
     if ($material -and -not $dailyChosen) { $seed = "顺着上面素材里的一件具体的事或一个词说,不要复述整句,不要提你上次说过什么" }
@@ -1528,7 +1905,7 @@ $notesLineP
 $avoid
 $material
 【这次的任务】
-你要主动跟皮屑说一句话。
+你要主动跟她说一句话。
 - 一句话，10~25 字，像随口冒出来的
 - 没有素材时：说眼前的东西（她手边的东西、几点、窗外、桌上、被子）
 - **有素材时：从素材里挑一个具体的东西说**，不许再讲键盘、时间这类空话
@@ -1540,6 +1917,7 @@ $material
 - 问日常的时候别像查岗：一句只问一件事，问完就停，别追问；也别每次都问吃饭
 - 她**已经出院了**，不许提医院、住院、检查
 - 不要提水杯、茶、旧书、图书馆、台阶
+- 别每句都带夜烬；真要提，换个角度，别总是"又来烦我"
 - 如果上面有素材，挑里面一个具体的词或事接着说；不要复述整句，不要说"你上次/你之前说过"
 - 这一句的角度：
   $seed
@@ -1555,7 +1933,7 @@ $material
         $callAvoid = ''
         if ($recentCall.Count -gt 0) { $callAvoid = "`n- 最近应过这些话，这次不许重复，也不许换汤不换药：" + (($recentCall | ForEach-Object { "「$_」" }) -join "、") }
         $cd = ($callDirs | Get-Random)
-        $system = $persona + "`n`n【此刻】现在是 $now。你正发呆,麻麻突然叫了你一声。`n- 应一句,1~2 句,最多 25 字`n- 这次的方向:$cd$callAvoid`n- 不要解释、不要重复喊她;别每句都用「嗯」开头,换着来"
+        $system = $persona + "`n`n【此刻】现在是 $now。你正发呆,她突然叫了你一声。`n- 应一句,1~2 句,最多 25 字`n- 这次的方向:$cd$callAvoid`n- 不要解释、不要重复喊她;别每句都用「嗯」开头,换着来"
         $moodLine = ''
     }
     $sysFinal = $system + $moodLine
@@ -1563,9 +1941,16 @@ $material
     $line = ($line -replace '^["“”]|["“”]$', '').Trim()
     $line = Remove-Period $line
     $line = $line.TrimEnd([char]0xFF0C, [char]0x3001, [char]0x20)
-    $lim = if ($angry) { 32 } else { 22 }
-    if ($line.Length -gt $lim) { $c = ($line -split '[，,]')[0]; if ($c.Length -ge 5) { $line = $c } }
-    if ($line.Length -gt 24) { $line = $line.Substring(0, 24) }
+    $lim = if ($angry) { 34 } else { 26 }
+    if ($line.Length -gt $lim) {
+        $cut = -1
+        foreach ($ch in @('，', ',', '。', '！', '？', '；', '：')) {
+            $idx = $line.LastIndexOf($ch, [Math]::Min($lim, $line.Length - 1))
+            if ($idx -gt $cut) { $cut = $idx }
+        }
+        if ($cut -ge 4) { $line = $line.Substring(0, $cut) }
+        elseif ($line.Length -gt 24) { $line = $line.Substring(0, 24) }
+    }
     if ($line.Length -gt 90) { $line = $line.Substring(0, 90) }
     if ($recent -and (@($recent | Select-Object -First 3) -contains $line)) {
         try {
@@ -1607,6 +1992,7 @@ $material
     $moodV = if ($angry) { 'angry' } else { '' }
     $mvNow = 70
     if ($mem -and $null -ne $mem.moodValue) { $mvNow = [int]$mem.moodValue }
+    Set-Emotion -text $line -mv $mvNow -mood $moodV
     # （原来这里每说一句 -6，是 bug；心情只在你长期不理她时掉）
     if (-not $NoMemory) {
         $entry = [pscustomobject]@{ t = $now.ToString('o'); line = $line }
@@ -1622,9 +2008,28 @@ $material
     }
 
     Write-Log "说了: $line"
-    # 语气词播放已停用（想开回来：取消下面几行注释，并放 wav/mp3 到 data\voice\）
-    # $vtag = ''
-    # if ($Called) { $vtag = '应声' } elseif ($angry) { $vtag = '不满' }
+    if ($script:mailReplyMode) {
+        try {
+            $dir = Get-MailboxDir
+            $file = Join-Path $dir '未读.txt'
+            $prev = ''
+            if (Test-Path $file) { $prev = (Get-Content $file -Raw -Encoding UTF8).TrimEnd() }
+            Set-Content -Path $file -Value ($prev + "`r`n" + $line) -Encoding UTF8
+            # 记一条：她留过便签
+            try {
+                $mm = Get-Memory
+                $note = "给她留过一张便签：" + $line.Substring(0, [Math]::Min(16, $line.Length))
+                if ($mm -and $mm.notes -and (@($mm.notes) -notcontains $note)) {
+                    $nn = @($mm.notes) + $note
+                    if ($nn.Count -gt 10) { $nn = @($nn[($nn.Count-10)..($nn.Count-1)]) }
+                    Save-Memory ([pscustomobject]@{ lastSpoke = $mm.lastSpoke; recent = @($mm.recent); chat = @($mm.chat); lastUserAt = $mm.lastUserAt; ignored = $mm.ignored; mood = $mm.mood; moodValue = $mm.moodValue; notes = $nn })
+                }
+            } catch { }
+            $st = Join-Path $DataDir 'mail.json'
+            @{ at = (Get-Date).ToString('o'); text = $line; orig = $line; acked = $true; seen = $true; replied = $false } | ConvertTo-Json -Compress | Set-Content $st -Encoding UTF8
+        } catch { }
+        $script:mailReplyMode = $false
+    }
     # Play-VoiceNoise $vtag
     if ($NoBubble) { Write-Output $line } else { Show-Bubble $line }
 }
@@ -1843,7 +2248,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
     $header.Background = [System.Windows.Media.Brushes]::Transparent
     $hTitle = New-Object System.Windows.Controls.TextBlock
     $hTitle.Text = '洛洛'
-    $hTitle.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $hTitle.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $hTitle.FontSize = 15
     $hTitle.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 246, 240, 238))
     $hClose = New-Object System.Windows.Controls.Button
@@ -1862,7 +2267,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
 
     $script:panelStatus = New-Object System.Windows.Controls.TextBlock
     $script:panelStatus.Text = '检查中…'
-    $script:panelStatus.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $script:panelStatus.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $script:panelStatus.FontSize = 12
     $script:panelStatus.Margin = New-Object System.Windows.Thickness 0, 10, 0, 12
     $script:panelStatus.TextWrapping = 'Wrap'
@@ -1872,7 +2277,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
     $script:panelBtn.Content = '启动'
     $script:panelBtn.HorizontalAlignment = 'Left'
     $script:panelBtn.Padding = New-Object System.Windows.Thickness 18, 6, 18, 6
-    $script:panelBtn.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $script:panelBtn.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $script:panelBtn.FontSize = 13
     $script:panelBtn.Foreground = [System.Windows.Media.Brushes]::WhiteSmoke
     $script:panelBtn.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 42, 40, 50))
@@ -1883,7 +2288,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
 
     $hint = New-Object System.Windows.Controls.TextBlock
     $hint.Text = "Ctrl+Alt+L  开 / 关气泡`n关掉这个窗口 = 全部停止"
-    $hint.FontFamily = New-Object System.Windows.Media.FontFamily 'Microsoft YaHei UI'
+    $hint.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
     $hint.FontSize = 11
     $hint.Margin = New-Object System.Windows.Thickness 0, 14, 0, 0
     $hint.LineHeight = 17
@@ -1958,7 +2363,7 @@ if ($Memory) {
     $i = 0
     foreach ($c in @($m.chat)) {
         $i++
-        $who = if ($c.who -eq 'me') { '皮屑' } else { '洛洛' }
+        $who = if ($c.who -eq 'me') { '她' } else { '洛洛' }
         "{0,3}  {1}  {2}: {3}" -f $i, ([datetime]$c.t).ToString('MM-dd HH:mm'), $who, $c.text
     }
     "共 " + $i + " 条。删某条: -Forget 序号   删最近 N 条: -ForgetLast N"
@@ -2004,7 +2409,7 @@ if ($RemoveAlarm -gt 0) {
     "已删除: $($gone.time)  $($gone.text)"
     return
 }
-if ($AddAlarm) {
+if ($AddAlarm -or $AddAlarms) {
     $AlarmPath = Join-Path $DataDir 'alarms.json'
     $list = New-Object System.Collections.ArrayList
     if (Test-Path $AlarmPath) {
@@ -2013,13 +2418,21 @@ if ($AddAlarm) {
             foreach ($x in @($d)) { [void]$list.Add($x) }
         } catch { }
     }
-    $t = [string]$AddAlarm
-    if ($t -match '^(\d{1,2})$') { $t = '{0:00}:00' -f [int]$matches[1] }
-    elseif ($t -match '^(\d{1,2}):(\d{1,2})$') { $t = '{0:00}:{1:00}' -f [int]$matches[1], [int]$matches[2] }
-    [void]$list.Add([pscustomobject]@{ time = $t; text = $AlarmText; fired = $false; daily = [bool]$Daily; lastFired = '' })
-    $json = ConvertTo-Json -InputObject @($list.ToArray()) -Depth 5
-    Set-Content -Path $AlarmPath -Value $json -Encoding UTF8
-    "已设闹钟: $t  $AlarmText"
+    $rawTimes = @()
+    if ($AddAlarms) { $rawTimes = @($AddAlarms -split '[,，、;；\s]+' | Where-Object { $_ }) }
+    else { $rawTimes = @([string]$AddAlarm) }
+    $added = 0
+    foreach ($raw in $rawTimes) {
+        $t = Normalize-AlarmTime $raw
+        if (-not $t) { "时间格式不对: $raw（用 24 小时制 HH:mm，比如 08:30）"; continue }
+        [void]$list.Add([pscustomobject]@{ time = $t; text = $AlarmText; fired = $false; daily = [bool]$Daily; lastFired = '' })
+        "已设闹钟: $t  $AlarmText"
+        $added++
+    }
+    if ($added -gt 0) {
+        $json = ConvertTo-Json -InputObject @($list.ToArray()) -Depth 5
+        Set-Content -Path $AlarmPath -Value $json -Encoding UTF8
+    }
     return
 }
 if ($Alarms) {
@@ -2035,33 +2448,14 @@ if ($Alarms) {
         "{0,2}. {1}  {2}{3}  {4}" -f $i2, $a.time, $(if ($a.fired) { '已响' } else { '待响' }), $(if ($a.daily) { ' 每天' } else { '' }), $a.text
     }
     return
-}if ($YejinChat) {
-    $yjDir = Join-Path $PSScriptRoot 'data\yejin'
-    New-Item -ItemType Directory -Force $yjDir | Out-Null
-    $yjPersona = if ($cfgUser -and $cfgUser.yejinPrompt) { [string]$cfgUser.yejinPrompt } else { '' }
-    if (-not (Test-Path $yjPersona)) { "找不到夜烬的人设文件: $yjPersona"; return }
-    $yjBubble = Join-Path $yjDir 'bubble.json'
-    $yjHist = @()
-    try {
-        $yjMem = Join-Path $yjDir 'memory.json'
-        if (Test-Path $yjMem) {
-            $ym = Get-Content $yjMem -Raw -Encoding UTF8 | ConvertFrom-Json
-            $yjHist = @($ym.chat | Select-Object -Last 6 | ForEach-Object { @{ who = [string]$_.who; text = [string]$_.text } })
-        }
-    } catch { }
-    $json = @{ text = ''; open = $true; history = $yjHist } | ConvertTo-Json -Depth 4 -Compress
-    [IO.File]::WriteAllText($yjBubble, $json, (New-Object System.Text.UTF8Encoding($false)))
-    try { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match '-BubbleJson' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } } catch { }
-    $argList = @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',"`"$PSCommandPath`"",'-BubbleJson',"`"$yjBubble`"",'-PersonaFile',"`"$yjPersona`"",'-DataDirX',"`"$yjDir`"")
-    Start-Process powershell.exe -ArgumentList $argList -WindowStyle Hidden | Out-Null
-    "夜烬窗口已打开"
-    return
+}
+if ($History -gt 0) {
 }if ($History -gt 0) {
     $mem = Get-Memory
     if (-not $mem -or -not $mem.chat) { "（还没有气泡聊天记录）"; return }
     $items = @($mem.chat | Select-Object -Last $History)
     foreach ($it in $items) {
-        $who = if ($it.who -eq 'me') { '皮屑' } else { '克劳洛娅' }
+        $who = if ($it.who -eq 'me') { '她' } else { '克劳洛娅' }
         "{0}  {1}: {2}" -f ([datetime]$it.t).ToString('MM-dd HH:mm'), $who, $it.text
     }
     return
@@ -2077,6 +2471,38 @@ if ($Say) {
     return
 }
 if ($OpenChat) { [void](Open-ChatBubble); return }
+if ($ChatText) {
+    $replyText = '' 
+    try { $replyText = Invoke-ChatOnce $ChatText.Trim() }
+    catch {
+        $replyText = '……我这边卡了一下，你再说一次?'
+        Write-Log ('对话(QQ)失败: ' + $_.Exception.Message)
+    }
+    Write-Output $replyText
+    return
+}
+if ($ChatFile) {
+    $inPath = $ChatFile
+    if (-not (Test-Path -LiteralPath $inPath)) { Write-Output ('找不到输入文件: ' + $inPath); return }
+    $userText = ''
+    try { $userText = [IO.File]::ReadAllText($inPath, [Text.Encoding]::UTF8).Trim() } catch { }
+    if (-not $userText) { $userText = '（空）' }
+    $replyText = ''
+    try { $replyText = Invoke-ChatOnce $userText }
+    catch {
+        $replyText = '……我这边卡了一下，你再说一次?'
+        Write-Log ('对话(QQ)失败: ' + $_.Exception.Message)
+    }
+    if ($ChatOut) {
+        try {
+            $outDir = Split-Path -Parent $ChatOut
+            if ($outDir -and -not (Test-Path $outDir)) { New-Item -ItemType Directory -Force $outDir | Out-Null }
+            [IO.File]::WriteAllText($ChatOut, $replyText, (New-Object System.Text.UTF8Encoding($false)))
+        } catch { }
+    }
+    Write-Output $replyText
+    return
+}
 if ($Install) { Install-Startup; return }
 if ($Uninstall) {
     $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'LuoluoProactive.lnk'
@@ -2203,7 +2629,7 @@ function Invoke-Alarm($alarm) {
     if ([string]::IsNullOrWhiteSpace($text)) { $text = '时间到了' }
     try {
         $persona = Get-Persona
-        $sys = "$persona`n`n【现在】`n现在是 $((Get-Date).ToString('yyyy年M月d日 dddd HH:mm'))。`n【提醒任务】`n你替麻麻记着一个闹钟,现在到点了。用你的语气提醒她一句,必须带上她写的内容:「$text」。`n- 一句话,不超过 30 字`n- 直接说事,不要解释、不要重复「闹钟」这个词两次"
+        $sys = "$persona`n`n【现在】`n现在是 $((Get-Date).ToString('yyyy年M月d日 dddd HH:mm'))。`n【提醒任务】`n你替她记着一个闹钟,现在到点了。用你的语气提醒她一句,必须带上她写的内容:「$text」。`n- 一句话,不超过 30 字`n- 直接说事,不要解释、不要重复「闹钟」这个词两次"
         $line = Invoke-LLM -system $sys -user '提醒她。' -maxTokens 700 -temp 0.8
         $line = ($line -replace '^["“”]|["“”]$', '').Trim()
         $line = Remove-Period $line
@@ -2222,6 +2648,33 @@ while ($true) {
     Start-Sleep -Seconds $tick
     $now = Get-Date
 
+    # 天气事件：每 10 分钟检查一次，有事件就立刻开口
+    if (-not $script:lastWeatherCheck -or ((Get-Date) - $script:lastWeatherCheck).TotalMinutes -ge 10) {
+        $script:lastWeatherCheck = Get-Date
+        try {
+            $we = Update-WeatherEvent
+            if ($we) { Write-Log ("天气: " + $we); $nextSpeakAt = Get-Date }
+        } catch { }
+    }
+
+    # 网络监测：每 20 秒探一次；断线时弹固定气泡（离线调不了 LLM），恢复后交给 LLM 吐槽
+    if (-not $script:lastNetCheck -or ((Get-Date) - $script:lastNetCheck).TotalSeconds -ge 20) {
+        $script:lastNetCheck = Get-Date
+        try {
+            $ne = Update-NetworkEvent
+            if ($ne -and $ne.kind -eq 'down') {
+                $noOpen = -not [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -match '-BubbleJson' })
+                $cooldownOk = (-not $script:lastNetDownBubbleAt) -or (((Get-Date) - $script:lastNetDownBubbleAt).TotalSeconds -ge 300)
+                if ($noOpen -and $cooldownOk) {
+                    $script:lastNetDownBubbleAt = Get-Date
+                    $line = @('诶？网好像断了…','网没了……','啊，又断网了','网又抽风了') | Get-Random
+                    try { Show-Bubble $line } catch { }
+                }
+            }
+            elseif ($ne -and $ne.kind -eq 'up') { $nextSpeakAt = Get-Date }
+        } catch { }
+    }
+
     # 到点的闹钟
     $pend = @()
     if (Test-Path $AlarmPath) {
@@ -2234,7 +2687,9 @@ while ($true) {
     foreach ($al in $pend) {
         if ($al.fired -and -not $al.daily) { continue }
         $dpart = if ($al.date) { [string]$al.date } else { $now.ToString('yyyy-MM-dd') }
-        $dueText = $dpart + ' ' + [string]$al.time
+        $at = Normalize-AlarmTime ([string]$al.time)
+        if (-not $at) { continue }
+        $dueText = $dpart + ' ' + $at
         $due = $null
         try { $due = [datetime]::ParseExact($dueText, 'yyyy-MM-dd HH:mm', $null) } catch { continue }
 
@@ -2253,28 +2708,11 @@ while ($true) {
             try { Invoke-Alarm $al } catch { Write-Log ("闹钟失败: " + $_.Exception.Message) }
         }
     }
-    if ($changed) { try { ($pend | ConvertTo-Json -Depth 5) | Set-Content $AlarmPath -Encoding UTF8 } catch { } }
-
-    # 夜烬心情随时间掉（他不主动找人，但会被晾着）
-    if (-not $script:lastYjCheck) { $script:lastYjCheck = Get-Date }
-    if (((Get-Date) - $script:lastYjCheck).TotalMinutes -ge 5) {
-        $script:lastYjCheck = Get-Date
+    if ($changed) {
         try {
-            $yjMemPath = Join-Path $PSScriptRoot 'data\yejin\memory.json'
-            if (Test-Path $yjMemPath) {
-                $ym = Get-Content $yjMemPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                $idleM = 999
-                if ($ym.lastUserAt) { $idleM = ((Get-Date) - [datetime]$ym.lastUserAt).TotalMinutes }
-                if ($idleM -gt 20) {
-                    $mv = 70
-                    if ($null -ne $ym.moodValue) { $mv = [int]$ym.moodValue }
-                    $drop = 1
-                    if ($idleM -gt 180) { $drop = 2 } elseif ($idleM -gt 60) { $drop = 1 }
-                    $mv = [Math]::Max(10, $mv - $drop)
-                    $ym.moodValue = $mv
-                    $ym | ConvertTo-Json -Depth 6 | Set-Content $yjMemPath -Encoding UTF8
-                }
-            }
+            $today2 = $now.ToString('yyyy-MM-dd')
+            $cleaned = @($pend | Where-Object { -not ($_.fired -and -not $_.daily -and [string]$_.date -lt $today2) })
+            ($cleaned | ConvertTo-Json -Depth 5) | Set-Content $AlarmPath -Encoding UTF8
         } catch { }
     }
 
@@ -2308,7 +2746,7 @@ $null = Write-MailboxNote
             $mmj = Get-Content (Join-Path $DataDir 'memory.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($mmj.lastUserAt) { $silentMin2 = (New-TimeSpan -Start ([datetime]$mmj.lastUserAt) -End $now).TotalMinutes }
         } catch { }
-        $iv = if ($IntervalSec -gt 0) { $IntervalSec / 60.0 } elseif ($silentMin2 -gt 180) { 30 } elseif ($silentMin2 -gt 90) { 10 } else { $IntervalMinutes }
+        $iv = if ($IntervalSec -gt 0) { $IntervalSec / 60.0 } elseif ($silentMin2 -gt 300) { 30 } elseif ($silentMin2 -gt 90) { 10 } else { $IntervalMinutes }
         $nextSpeakAt = $now.AddMinutes($iv)
         if (Test-QuietHours $QuietStart $QuietEnd) { continue }
         if (-not $NoGame -and -not (Get-Process MateEngineX -ErrorAction SilentlyContinue)) { continue }

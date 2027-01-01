@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -11,6 +12,24 @@ using System.Windows.Forms;
 public class LuoluoPanel : Form
 {
     static readonly string Base = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar);
+    static PrivateFontCollection uiFonts;
+    static FontFamily LoadUiFamily()
+    {
+        try
+        {
+            uiFonts = new PrivateFontCollection();
+            string fp = Path.Combine(Base, "fonts", "FZCHYJW.ttf");
+            if (File.Exists(fp)) uiFonts.AddFontFile(fp);
+            if (uiFonts.Families.Length > 0) return uiFonts.Families[0];
+        }
+        catch { }
+        return null;
+    }
+    static Font UiFont(FontFamily ff, float size, FontStyle style)
+    {
+        try { return new Font(ff, size, style, GraphicsUnit.Pixel); }
+        catch { return new Font(ff, size, FontStyle.Regular, GraphicsUnit.Pixel); }
+    }
     static string ScriptPath { get { return Path.Combine(Base, "luoluo-proactive.ps1"); } }
     static string PidPath { get { return Path.Combine(Base, "data", "scheduler.pid"); } }
     static string UsagePath { get { return Path.Combine(Base, "data", "usage.json"); } }
@@ -22,9 +41,8 @@ public class LuoluoPanel : Form
     Petal[] petals = new Petal[16];
 
     Rectangle rToggle = new Rectangle(18, 98, 100, 38);
-Rectangle rTalk = new Rectangle(126, 98, 100, 38);
-    Rectangle rAlarm = new Rectangle(18, 144, 100, 38);
-    Rectangle rCall = new Rectangle(126, 144, 100, 38);
+    Rectangle rAlarm = new Rectangle(18, 144, 208, 38);
+    Rectangle rCall = new Rectangle(126, 98, 100, 38);
     Rectangle rPin = new Rectangle(244, 12, 24, 22);
     Rectangle rMin = new Rectangle(272, 12, 24, 22);
     Rectangle rClose = new Rectangle(300, 12, 24, 22);
@@ -84,12 +102,25 @@ Rectangle rTalk = new Rectangle(126, 98, 100, 38);
         try { Icon = new Icon(Path.Combine(Base, "luoluo.ico")); }
         catch { }
 
-        fTitle = new Font("Microsoft YaHei UI", 17f, FontStyle.Bold, GraphicsUnit.Pixel);
-        fStatus = new Font("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
-        fBtn = new Font("Microsoft YaHei UI", 12f, FontStyle.Regular, GraphicsUnit.Pixel);
-        fHint = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Pixel);
-        fSeal = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold, GraphicsUnit.Pixel);
-        fCost = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Pixel);
+        FontFamily ff = LoadUiFamily();
+        if (ff != null)
+        {
+            fTitle = UiFont(ff, 17f, FontStyle.Bold);
+            fStatus = UiFont(ff, 11f, FontStyle.Regular);
+            fBtn = UiFont(ff, 12f, FontStyle.Regular);
+            fHint = UiFont(ff, 10f, FontStyle.Regular);
+            fSeal = UiFont(ff, 9f, FontStyle.Bold);
+            fCost = UiFont(ff, 9f, FontStyle.Regular);
+        }
+        else
+        {
+            fTitle = new Font("Microsoft YaHei UI", 17f, FontStyle.Bold, GraphicsUnit.Pixel);
+            fStatus = new Font("Microsoft YaHei UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
+            fBtn = new Font("Microsoft YaHei UI", 12f, FontStyle.Regular, GraphicsUnit.Pixel);
+            fHint = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Pixel);
+            fSeal = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold, GraphicsUnit.Pixel);
+            fCost = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Pixel);
+        }
 
         for (int i = 0; i < embers.Length; i++) ResetEmber(ref embers[i], true);
         for (int i = 0; i < petals.Length; i++) ResetPetal(ref petals[i], true);
@@ -171,18 +202,18 @@ Rectangle rTalk = new Rectangle(126, 98, 100, 38);
         dlg.Text = "设闹钟";
         dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
         dlg.StartPosition = FormStartPosition.CenterParent;
-        dlg.ClientSize = new Size(290, 150);
+        dlg.ClientSize = new Size(340, 150);
         dlg.BackColor = Color.FromArgb(26, 18, 22);
         dlg.ForeColor = Color.FromArgb(240, 230, 228);
         dlg.MaximizeBox = false;
         dlg.MinimizeBox = false;
 
-        Label l1 = new Label(); l1.Text = "时间 (HH:mm)"; l1.SetBounds(16, 14, 110, 20); l1.ForeColor = dlg.ForeColor;
-        TextBox t1 = new TextBox(); t1.SetBounds(132, 12, 130, 24); t1.Text = DateTime.Now.AddMinutes(30).ToString("HH:mm");
-        Label l2 = new Label(); l2.Text = "提醒内容"; l2.SetBounds(16, 50, 110, 20); l2.ForeColor = dlg.ForeColor;
-        TextBox t2 = new TextBox(); t2.SetBounds(132, 48, 130, 24);
-        Button ok = new Button(); ok.Text = "确定"; ok.SetBounds(60, 98, 72, 26); ok.DialogResult = DialogResult.OK;
-        Button cancel = new Button(); cancel.Text = "取消"; cancel.SetBounds(152, 98, 72, 26); cancel.DialogResult = DialogResult.Cancel;
+        Label l1 = new Label(); l1.Text = "时间 (HH:mm，可多个)"; l1.SetBounds(16, 14, 130, 20); l1.ForeColor = dlg.ForeColor;
+        TextBox t1 = new TextBox(); t1.SetBounds(156, 12, 164, 24); t1.Text = DateTime.Now.AddMinutes(30).ToString("HH:mm");
+        Label l2 = new Label(); l2.Text = "提醒内容"; l2.SetBounds(16, 50, 130, 20); l2.ForeColor = dlg.ForeColor;
+        TextBox t2 = new TextBox(); t2.SetBounds(156, 48, 164, 24);
+        Button ok = new Button(); ok.Text = "确定"; ok.SetBounds(90, 98, 72, 26); ok.DialogResult = DialogResult.OK;
+        Button cancel = new Button(); cancel.Text = "取消"; cancel.SetBounds(176, 98, 72, 26); cancel.DialogResult = DialogResult.Cancel;
         dlg.Controls.Add(l1); dlg.Controls.Add(t1); dlg.Controls.Add(l2); dlg.Controls.Add(t2); dlg.Controls.Add(ok); dlg.Controls.Add(cancel);
         dlg.AcceptButton = ok;
         dlg.CancelButton = cancel;
@@ -192,7 +223,15 @@ Rectangle rTalk = new Rectangle(126, 98, 100, 38);
             string time = t1.Text.Trim();
             string text = t2.Text.Trim();
             if (text.Length == 0) text = "到点了";
-            try { RunScript("-AddAlarm \"" + time + "\" -AlarmText \"" + text + "\" -Daily"); } catch { }
+            string[] parts = Regex.Split(time, @"[,，、;；\s]+");
+            System.Collections.Generic.List<string> times = new System.Collections.Generic.List<string>();
+            foreach (string p in parts) { if (p.Trim().Length > 0) times.Add(p.Trim()); }
+            if (times.Count == 0) { MessageBox.Show("时间没填", "设闹钟"); }
+            else
+            {
+                string joined = string.Join(",", times.ToArray());
+                try { RunScript("-AddAlarms \"" + joined + "\" -AlarmText \"" + text + "\" -Daily"); } catch { }
+            }
         }
         dlg.Dispose();
     }
@@ -211,7 +250,7 @@ Rectangle rTalk = new Rectangle(126, 98, 100, 38);
                 }
             }
             ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"D:\\MateEngineTools\\watchdog.ps1\"");
+                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(Base, "watchdog.ps1") + "\"");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             Process.Start(psi);
@@ -222,7 +261,7 @@ Rectangle rTalk = new Rectangle(126, 98, 100, 38);
     static void RunPs(string scriptName)
     {
         ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-            "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"D:\\MateEngineTools\\qqbot\\" + scriptName + "\"");
+            "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(Base, "qqbot", scriptName) + "\"");
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         Process.Start(psi);
@@ -271,7 +310,7 @@ Rectangle rTalk = new Rectangle(126, 98, 100, 38);
                 string mj = File.ReadAllText(mp);
                 Match mm2 = Regex.Match(mj, "moodValue\"?\\s*:\\s*(\\d+)");
                 Match ml = Regex.Match(mj, "\"line\"\\s*:\\s*\"([^\"]{0,60})\"");
-                if (ml.Success) lastLine = ml.Groups[1].Value;
+            if (ml.Success) lastLine = ml.Groups[1].Value.Replace("\\n", " ").Replace("\n", " ").Replace("\r", " ");
                 Match ms = Regex.Match(mj, "lastSpoke\"?\\s*:\\s*\"([^\"]+)\"");
                 if (ms.Success)
                 {
@@ -323,9 +362,8 @@ Rectangle rTalk = new Rectangle(126, 98, 100, 38);
     int HitTest(Point p)
     {
         if (rToggle.Contains(p)) return 0;
-if (rTalk.Contains(p)) return 7;
         if (rAlarm.Contains(p)) return 6;
-        // 已合并
+        if (rCall.Contains(p)) return 7;
         if (rPin.Contains(p)) return 8;
         if (rMin.Contains(p)) return 2;
         if (rClose.Contains(p)) return 3;
@@ -355,7 +393,6 @@ if (rTalk.Contains(p)) return 7;
         {
             if (h == 8) { pinned = !pinned; TopMost = pinned; if (pinned) BringToFront(); Invalidate(); }
             else if (h == 0) Toggle();
-            else if (h == 1) RunScript("-YejinChat");
             else if (h == 6) ShowAlarmDialog();
             else if (h == 7) {
                 if ((DateTime.Now - lastCallAt).TotalSeconds >= 5) { lastCallAt = DateTime.Now; RunScript("-Once -Called"); }
@@ -499,14 +536,13 @@ if (rTalk.Contains(p)) return 7;
         }
 
         DrawButton(g, rToggle, running ? "暂停" : "启动", 0, false);
-DrawButton(g, rTalk, "叫她", 7, true);
         DrawButton(g, rAlarm, "闹钟", 6, false);
-        // 已合并到「叫她」
+        DrawButton(g, rCall, "叫她", 7, true);
 
         using (SolidBrush hint = new SolidBrush(Color.FromArgb(170, 176, 152, 158)))
         {
             g.DrawString("点「叫她」，她立刻开口", fHint, hint, 18f, 196f);
-            g.DrawString("关掉这个窗口 = 全部停止", fHint, hint, 18f, 212f);
+            g.DrawString("关掉窗口 = 全部停止", fHint, hint, 18f, 216f);
         }
 
         DrawPin(g, rPin, pinned);

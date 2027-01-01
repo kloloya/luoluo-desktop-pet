@@ -1,16 +1,16 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo === ÂåÂå ¡¤ ÉÏ´«µ½ GitHub ===
+echo === æ´›æ´› Â· ä¸Šä¼ åˆ° GitHub ===
 echo.
 git add -A
 echo.
-set /p msg=Õâ´Î¸ÄÁËÊ²Ã´£¨Ö±½Ó»Ø³µÓÃÄ¬ÈÏ£©£º 
-if "%msg%"=="" set msg=¸üÐÂ
+set /p msg=è¿™æ¬¡æ”¹äº†ä»€ä¹ˆï¼ˆç›´æŽ¥å›žè½¦ç”¨é»˜è®¤ï¼‰ï¼š 
+if "%msg%"=="" set msg=æ›´æ–°
 git commit -m "%msg%"
 echo.
-echo ÕýÔÚÍÆËÍ...
+echo æ­£åœ¨æŽ¨é€...
 git push
 echo.
-echo Íê³É¡£°´ÈÎÒâ¼ü¹Ø±Õ¡£
+echo å®Œæˆã€‚æŒ‰ä»»æ„é”®å…³é—­ã€‚
 pause >nul

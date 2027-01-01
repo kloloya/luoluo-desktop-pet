@@ -65,8 +65,15 @@ $miPause.Add_Click({
 
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 
-$miExit = $menu.Items.Add('退出面板')
-$miExit.Add_Click({ $script:tray.Visible = $false; $script:tray.Dispose(); [System.Windows.Forms.Application]::Exit() })
+$miExit = $menu.Items.Add('退出面板（全部停止）')
+$miExit.Add_Click({
+    try {
+        Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',(Join-Path $root 'luoluo-proactive.ps1'),'-Stop') -WindowStyle Hidden -Wait
+    } catch { }
+    $script:tray.Visible = $false
+    $script:tray.Dispose()
+    [System.Windows.Forms.Application]::Exit()
+})
 
 $script:tray.ContextMenuStrip = $menu
 $script:tray.Add_MouseDoubleClick({
