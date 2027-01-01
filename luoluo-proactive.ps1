@@ -80,6 +80,8 @@ if ($DataDirX) {
     $OpenMark = Join-Path $DataDir 'bubble.open'
 }
 if ($PersonaFile) { $PersonaPath = $PersonaFile }
+$UiFontPath = Join-Path $PSScriptRoot 'fonts\FZCHYJW.ttf'
+$UiFontUri = 'file:///' + (($UiFontPath -replace '\\','/')) + '#FZCuHuoYi-M25S'
 
 New-Item -ItemType Directory -Force $DataDir | Out-Null
 
@@ -680,7 +682,7 @@ function New-ChatText([string]$who, [string]$line) {
     $t.TextWrapping = 'Wrap'
     $t.Width = 300
     $t.Margin = New-Object System.Windows.Thickness 0, 2, 0, 2
-    $t.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $t.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $t.FontSize = 14
     $t.LineHeight = 21
     if ($who -eq 'me') {
@@ -1224,7 +1226,7 @@ public class WSX {
     $script:chatPin.Width = 24
     $script:chatPin.Height = 18
     $script:chatPin.Padding = New-Object System.Windows.Thickness 0
-    $script:chatPin.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $script:chatPin.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $script:chatPin.FontSize = 11
     $script:chatPin.Background = [System.Windows.Media.Brushes]::Transparent
     $script:chatPin.BorderThickness = New-Object System.Windows.Thickness 0
@@ -1292,7 +1294,7 @@ public class WSX {
 
     $script:chatInput = New-Object System.Windows.Controls.TextBox
     $script:chatInput.Width = 208
-    $script:chatInput.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $script:chatInput.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $script:chatInput.FontSize = 14
     $script:chatInput.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 244, 240, 238))
     $script:chatInput.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 40, 38, 46))
@@ -1309,7 +1311,7 @@ public class WSX {
     $script:chatSend.Content = '说'
     $script:chatSend.Width = 46
     $script:chatSend.Margin = New-Object System.Windows.Thickness 8, 0, 0, 0
-    $script:chatSend.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $script:chatSend.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $script:chatSend.FontSize = 13
     $script:chatSend.Foreground = [System.Windows.Media.Brushes]::WhiteSmoke
     if ($PersonaFile) {
@@ -1324,7 +1326,7 @@ public class WSX {
 
     $hint = New-Object System.Windows.Controls.TextBlock
     $hint.Text = if ($PersonaFile) { '点一下 · 回他' } else { '点一下 · 回她' }
-    $hint.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $hint.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $hint.FontSize = 10
     $hint.Margin = New-Object System.Windows.Thickness 0, 6, 0, 0
     $hint.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(150, 200, 190, 190))
@@ -2248,7 +2250,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
     $header.Background = [System.Windows.Media.Brushes]::Transparent
     $hTitle = New-Object System.Windows.Controls.TextBlock
     $hTitle.Text = '洛洛'
-    $hTitle.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $hTitle.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $hTitle.FontSize = 15
     $hTitle.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 246, 240, 238))
     $hClose = New-Object System.Windows.Controls.Button
@@ -2267,7 +2269,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
 
     $script:panelStatus = New-Object System.Windows.Controls.TextBlock
     $script:panelStatus.Text = '检查中…'
-    $script:panelStatus.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $script:panelStatus.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $script:panelStatus.FontSize = 12
     $script:panelStatus.Margin = New-Object System.Windows.Thickness 0, 10, 0, 12
     $script:panelStatus.TextWrapping = 'Wrap'
@@ -2277,7 +2279,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
     $script:panelBtn.Content = '启动'
     $script:panelBtn.HorizontalAlignment = 'Left'
     $script:panelBtn.Padding = New-Object System.Windows.Thickness 18, 6, 18, 6
-    $script:panelBtn.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $script:panelBtn.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $script:panelBtn.FontSize = 13
     $script:panelBtn.Foreground = [System.Windows.Media.Brushes]::WhiteSmoke
     $script:panelBtn.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(255, 42, 40, 50))
@@ -2288,7 +2290,7 @@ public class AUMIDX { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public
 
     $hint = New-Object System.Windows.Controls.TextBlock
     $hint.Text = "Ctrl+Alt+L  开 / 关气泡`n关掉这个窗口 = 全部停止"
-    $hint.FontFamily = New-Object System.Windows.Media.FontFamily 'file:///D:/MateEngineTools/fonts/FZCHYJW.ttf#FZCuHuoYi-M25S'
+    $hint.FontFamily = New-Object System.Windows.Media.FontFamily $UiFontUri
     $hint.FontSize = 11
     $hint.Margin = New-Object System.Windows.Thickness 0, 14, 0, 0
     $hint.LineHeight = 17

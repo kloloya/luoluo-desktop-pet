@@ -17,6 +17,9 @@ AI真的太好用了你知道吗
 - **定时固定句**：聊天里发「5分钟后说喝水」，到点原样念，不花 API，直接走代码
 - **反作弊静音**：检测到 ACE / EAC / BattlEye 等进程时不开口（ACE你个扎啤喵！
 - **托盘图标**：面板可收进托盘，双击切换
+- **多闹钟**：`-AddAlarms "8:00,12:30,20:00" -AlarmText "吃药" -Daily`；面板里也能一次填多个时间
+- **QQ / 外部机器人中继**：`-ChatText "消息"` 无界面回一句，可接你自己搭的 QQ / 微信 / 飞书机器人（脚本本身不连 QQ）
+- **面板**：启动/暂停、叫她、闹钟，带托盘图标
 
 > 这个仓库只放**脚本本体**。人设、记忆、日志、API key 我不给喵，要自己准备（见下文）。
 
@@ -24,7 +27,7 @@ AI真的太好用了你知道吗
 
 ## 长这样喵
 
-面板（启动 / 叫她 / 闹钟）：
+面板（启动/暂停 · 叫她 · 闹钟）：
 
 ![面板](docs/panel.png)
 
@@ -40,6 +43,7 @@ AI真的太好用了你知道吗
 - **长期记忆**：`facts.txt` 是你写的死事实，`memory.json` 是她自己总结的；
 - **情绪**：有心情值，晾久了会掉，哄了会涨；
 - **闹钟**：`-AddAlarm 21:30 -AlarmText "吃药" -Daily`；一次定多个用 `-AddAlarms "8:00,12:30,20:00" -AlarmText "吃药" -Daily`（面板里也能一次填多个时间）；
+- **外部机器人**：`-ChatText "…"` 按人设与记忆回一句，接入自己的 QQ / 微信 / 飞书机器人（脚本本身不连 QQ）；
 - **梗库 / 口头禅**：`memes.txt`、`myphrases.txt`，她自己挑着用；
 - **桌面信箱**：`桌面\洛洛的信箱\未读.txt` —— 她隔一阵往里写一句，**你打开/回复她都知道**，旧信自动存进 `往期\`；
 - **反作弊保护**：检测到 ACE / EasyAntiCheat / BattlEye 等进程时自动闭嘴，不在游戏上弹气泡；
@@ -66,6 +70,7 @@ AI真的太好用了你知道吗
 2. **MateEngine**（Steam），并且把它的 LLM 接口配好——脚本读的是 MateEngine 自己的配置：
    - `%USERPROFILE%\AppData\LocalLow\Shinymoon\MateEngineX\LLMProxySettings.json`（里面有 apiKey / endpoint / model）
 3. 一个人设文件 `ZomeAI_prompt.txt`（同目录，你自己写）
+4. 可选字体：把字体文件放到 `fonts\FZCHYJW.ttf`；没有会自动回落系统字体。
 
 > 也就是说：**脚本不存 API key**，它借用 MateEngine 已经配好的那一份。
 
@@ -137,6 +142,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\luoluo-proactive.ps1
 - 所有数据都在 `data\` 里，**不上传任何地方**；
 - 只有拼好的提示词会发给 API（DeepSeek 或你自己配的接口）；
 - `git push` 之前请确认 `data\` 已被忽略（仓库自带 `.gitignore`）。
+
+---
+
+## 安装踩坑（先看）
+
+- **中文乱码 / 语法报错**：`.ps1`、`.cs` 必须保存为 **UTF-8 with BOM**；PowerShell 5.1 读无 BOM 的 UTF-8 中文会解析失败。
+- **PowerShell 版本**：用系统自带的 **Windows PowerShell 5.1**，不要用 PowerShell 7（WPF 运行时编译未测）。
+- **双击 `launch-panel.vbs` / `开始使用.cmd` 没反应**：火绒等杀软可能静默拦截 `wscript.exe`。改用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\luoluo-panel.ps1`，或把脚本目录加入白名单。
+- **面板字体不对**：确认 `fonts\FZCHYJW.ttf` 存在；改动字体后要关掉面板再重新运行。
+- **API 读不到**：检查 `%USERPROFILE%\AppData\LocalLow\Shinymoon\MateEngineX\LLMProxySettings.json`，或 `config.json` 里的 `mateEngineData`。
 
 ---
 
